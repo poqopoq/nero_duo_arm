@@ -1,0 +1,163 @@
+right_wrist_camera_handoff:
+  status: PASS
+  generated_at: '2026-11-30T19:02:24+08:00'
+  sensor:
+    model: Intel RealSense D405
+    serial: '261122272091'
+    color:
+      width: 640
+      height: 480
+      fps: 30
+      encoding: RGB8
+      frame_id: camera_right_wrist_color_optical_frame
+      distortion_model: plumb_bob
+      intrinsics_k_row_major:
+      - 392.3277893066406
+      - 0.0
+      - 311.6468505859375
+      - 0.0
+      - 391.76263427734375
+      - 232.33921813964844
+      - 0.0
+      - 0.0
+      - 1.0
+      distortion_d:
+      - -0.05091768130660057
+      - 0.05195632576942444
+      - 0.0004230712365824729
+      - -0.0002685374056454748
+      - -0.016679732128977776
+      projection_p_row_major:
+      - 392.3277893066406
+      - 0.0
+      - 311.6468505859375
+      - 0.0
+      - 0.0
+      - 391.76263427734375
+      - 232.33921813964844
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      - 0.0
+  extrinsics:
+    parent_frame: right_tool0
+    camera_link_frame: camera_right_wrist_link
+    camera_optical_frame: camera_right_wrist_color_optical_frame
+    convention: T_parent_child maps child-frame coordinates into parent-frame coordinates
+    source: right_wrist_extrinsic.yaml
+    T_right_tool0_camera_right_wrist_link:
+      matrix_4x4_row_major:
+      - -0.37932115351500284
+      - 0.01708994681677025
+      - 0.9251072349808144
+      - 0.07777825402565648
+      - 0.0010035729748880014
+      - -0.9998212217406798
+      - 0.018881668312387294
+      - -0.005964743047639014
+      - 0.9252645326269303
+      - 0.00809062882444253
+      - 0.3792361881306865
+      - 0.13034543391494913
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      xyz_m:
+      - 0.07777825402565648
+      - -0.005964743047639014
+      - 0.13034543391494913
+      quaternion_xyzw:
+      - 0.5570601134740735
+      - 0.008120093035749343
+      - 0.8304183529080943
+      - -0.004842852336279769
+      rpy_rad_xyz:
+      - 0.021330774742584963
+      - -1.1817323837900828
+      - 3.138946951856566
+    T_camera_right_wrist_link_camera_right_wrist_color_optical_frame:
+      matrix_4x4_row_major:
+      - 0.005289662181541255
+      - -0.0021379604267530716
+      - 0.9999837241671578
+      - -1.0031802048615646e-05
+      - -0.999983262798654
+      - 0.002332560484023749
+      - 0.005294646744193499
+      - 9.794275683816522e-06
+      - -0.0023438422648719426
+      - -0.9999949941308715
+      - -0.0021255861863004877
+      - 9.51212950894842e-06
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      xyz_m:
+      - -1.0031802048615646e-05
+      - 9.794275683816522e-06
+      - 9.51212950894842e-06
+      quaternion_xyzw:
+      - -0.5012690614539804
+      - 0.4997920778905921
+      - -0.49755707992855813
+      - 0.5013722759784551
+      rpy_rad_xyz:
+      - -1.5729219204204017
+      - 0.002343844410898077
+      - -1.5655066254152248
+    T_right_tool0_camera_right_wrist_color_optical_frame:
+      matrix_4x4_row_major:
+      - -0.021264446976183154
+      - -0.9242517670652018
+      - -0.3811908896755647
+      - 0.07779102642386075
+      - 0.9997655404413712
+      - -0.021215862865453117
+      - -0.004330278148901957
+      - -0.0059743660350903656
+      - -0.004085026409910392
+      - -0.38119359679790765
+      - 0.9244862109947904
+      - 0.13033983842990035
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      xyz_m:
+      - 0.07779102642386075
+      - -0.0059743660350903656
+      - 0.13033983842990035
+      quaternion_xyzw:
+      - -0.1373546549033553
+      - -0.13744305467714568
+      - 0.7012429181169011
+      - 0.6859311009775607
+      rpy_rad_xyz:
+      - -0.3910904731914132
+      - 0.004085037771435207
+      - 1.5920625541121303
+  quality:
+    status: PASS
+    samples: 35
+    inliers: 21/35
+    rotation_spread_deg: 46.214589
+    translation_rms_mm: 1.2251017425982493
+    rotation_rms_deg: 0.23701008574245844
+    reprojection_rms_px: 0.167349
+    robust_inlier_threshold_mm: 3.0
+    robust_inlier_threshold_deg: 0.5
+    repeatability_check:
+      status: PASS
+      translation_diff_mm: 1.0666
+      rotation_diff_deg: 0.2181
+      comparison: combined_20261130_rw2 tight consensus vs combined_20261130_rw4 tight
+        consensus
+    source_sessions:
+    - auto_20261130_185300
+    - auto_20261130_185446
+    - auto_20261130_185655
+    - auto_20261130_185936
+    capture_seed_pose_file: /home/work/nero_duo_arm/deployment/calibration_results/right_wrist_capture_seed_pose.yaml

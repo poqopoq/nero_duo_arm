@@ -53,6 +53,13 @@ __pycache__/
 calibration_data/
 calibration_results/
 
+# Version the accepted deployment parameters, but keep raw/generated results out.
+!deployment/calibration_results/
+deployment/calibration_results/*
+!deployment/calibration_results/right_wrist_extrinsic.yaml
+!deployment/calibration_results/right_wrist_camera_handoff.yaml
+!deployment/calibration_results/right_wrist_capture_seed_pose.yaml
+
 # Acceptance artifacts: keep only summarized clean results
 deployment/acceptance/*.log
 deployment/acceptance/*sweep*.csv

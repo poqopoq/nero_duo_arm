@@ -1,0 +1,23 @@
+extrinsic:
+  name: right_wrist
+  parent_frame: right_tool0
+  child_frame: camera_right_wrist_link
+  translation:
+  - 0.07777825402565648
+  - -0.005964743047639014
+  - 0.13034543391494913
+  quaternion_xyzw:
+  - 0.5570601134740735
+  - 0.008120093035749343
+  - 0.8304183529080943
+  - -0.00484285233627977
+  rpy_rad:
+  - 0.021330774742584956
+  - -1.1817323837900828
+  - 3.138946951856566
+  samples: 35
+  translation_rms_m: 0.0012251017425982493
+  rotation_rms_deg: 0.23701008574245844
+  generated_at: 2026-11-30T19:02:24+0800
+  status: PASS
+  failed_checks: []
