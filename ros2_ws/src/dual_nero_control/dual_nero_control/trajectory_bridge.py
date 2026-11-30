@@ -20,6 +20,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
+from std_msgs.msg import Bool
 from std_srvs.srv import Empty, SetBool
 
 SIDES = ('left', 'right')
@@ -148,6 +149,7 @@ class DualTrajectoryBridge(Node):
 
         self.feedback: Dict[str, Optional[List[float]]] = {s: None for s in SIDES}
         self.feedback_stamp: Dict[str, float] = {s: 0.0 for s in SIDES}
+        self.freedrive_active: Dict[str, bool] = {s: False for s in SIDES}
         self.sim_positions: Dict[str, List[float]] = {s: [0.0] * 7 for s in SIDES}
         self.command_pubs = {
             s: self.create_publisher(
@@ -170,6 +172,13 @@ class DualTrajectoryBridge(Node):
                 f'/{side}/feedback/joint_states',
                 lambda msg, s=side: self._feedback_cb(s, msg),
                 qos,
+            )
+            self.create_subscription(
+                Bool,
+                f'/{side}/feedback/freedrive_active',
+                lambda msg, s=side: self.freedrive_active.__setitem__(
+                    s, bool(msg.data)),
+                10,
             )
 
         self._action_server = ActionServer(
@@ -252,6 +261,11 @@ class DualTrajectoryBridge(Node):
         if not names or any(name not in ALL_JOINTS for name in names):
             self.get_logger().warn('Rejecting trajectory with missing or unknown joints')
             return GoalResponse.REJECT
+        involved = {self._side_from_joint(name) for name in names}
+        if any(self.freedrive_active.get(side, False) for side in involved):
+            self.get_logger().warn(
+                'Rejecting trajectory while freedrive is active')
+            return GoalResponse.REJECT
         points = goal_request.trajectory.points
         if not points:
             self.get_logger().warn('Rejecting empty trajectory')
@@ -331,6 +345,12 @@ class DualTrajectoryBridge(Node):
         result = FollowJointTrajectory.Result()
         with self._cancel_lock:
             cancel_requested = self._cancel_requested
+        if any(self.freedrive_active.get(side, False) for side in involved):
+            self.get_logger().warn(
+                'Trajectory cancelled because freedrive became active')
+            goal_handle.abort()
+            result.error_code = FollowJointTrajectory.Result.INVALID_GOAL
+            return result
         if cancel_requested:
             self.get_logger().warn('Rejecting trajectory while cancellation is latched')
             goal_handle.abort()
@@ -353,6 +373,13 @@ class DualTrajectoryBridge(Node):
 
         if not self.dry_run:
             for side in involved:
+                if self.freedrive_active.get(side, False):
+                    self.get_logger().warn(
+                        f'{side} freedrive became active before gate open')
+                    self._emergency_stop(involved)
+                    result.error_code = FollowJointTrajectory.Result.INVALID_GOAL
+                    goal_handle.abort()
+                    return result
                 if not self._call_setbool(side, True):
                     self._emergency_stop(involved)
                     result.error_code = FollowJointTrajectory.Result.INVALID_GOAL
@@ -389,6 +416,14 @@ class DualTrajectoryBridge(Node):
 
         try:
             while rclpy.ok():
+                if any(self.freedrive_active.get(side, False)
+                       for side in involved):
+                    self.get_logger().warn(
+                        'Trajectory aborted because freedrive became active')
+                    self._emergency_stop(involved)
+                    goal_handle.abort()
+                    result.error_code = FollowJointTrajectory.Result.INVALID_GOAL
+                    return result
                 with self._cancel_lock:
                     cancel_requested = self._cancel_requested
                 if cancel_requested:

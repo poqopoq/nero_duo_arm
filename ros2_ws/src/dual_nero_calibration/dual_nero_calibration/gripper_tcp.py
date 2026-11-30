@@ -26,8 +26,19 @@ class PivotResult:
     sample_count: int
     rms_m: float
     max_error_m: float
+    residuals_m: np.ndarray
     rotation_spread_deg: float
     condition_number: float
+
+
+@dataclass(frozen=True)
+class TransformWindowResult:
+    transform: np.ndarray
+    sample_count: int
+    position_std_m: float
+    position_max_dev_m: float
+    rotation_std_deg: float
+    rotation_max_dev_deg: float
 
 
 def as_transform(rotation: np.ndarray, translation: Sequence[float]) -> np.ndarray:
@@ -46,6 +57,47 @@ def rotation_spread_deg(transforms: Iterable[np.ndarray]) -> float:
             angle = np.linalg.norm(Rotation.from_matrix(delta).as_rotvec())
             spread = max(spread, float(np.degrees(angle)))
     return spread
+
+
+def summarize_transform_window(
+        transforms: Sequence[np.ndarray]) -> TransformWindowResult:
+    """Return a robust representative transform and stability statistics."""
+    if not transforms:
+        raise ValueError('a stable window needs at least one transform')
+
+    matrices = np.asarray(
+        [np.asarray(transform, dtype=np.float64)[:3, :3]
+         for transform in transforms])
+    translations = np.asarray(
+        [np.asarray(transform, dtype=np.float64)[:3, 3]
+         for transform in transforms], dtype=np.float64)
+    if matrices.shape[1:] != (3, 3) or translations.shape[1:] != (3,):
+        raise ValueError('all window transforms must be homogeneous 4x4')
+
+    median_translation = np.median(translations, axis=0)
+    translation_deviations = translations - median_translation
+    translation_distances = np.linalg.norm(translation_deviations, axis=1)
+    position_std = float(np.sqrt(np.mean(np.square(translation_distances))))
+    position_max_dev = float(np.max(translation_distances))
+
+    rotations = Rotation.from_matrix(matrices)
+    mean_rotation = rotations.mean()
+    rotation_errors = (mean_rotation.inv() * rotations).magnitude()
+    rotation_std = float(np.degrees(
+        np.sqrt(np.mean(np.square(rotation_errors)))))
+    rotation_max_dev = float(np.degrees(np.max(rotation_errors)))
+
+    transform = np.eye(4)
+    transform[:3, :3] = mean_rotation.as_matrix()
+    transform[:3, 3] = median_translation
+    return TransformWindowResult(
+        transform=transform,
+        sample_count=len(transforms),
+        position_std_m=position_std,
+        position_max_dev_m=position_max_dev,
+        rotation_std_deg=rotation_std,
+        rotation_max_dev_deg=rotation_max_dev,
+    )
 
 
 def solve_pivot(transforms: Sequence[np.ndarray]) -> PivotResult:
@@ -92,6 +144,7 @@ def solve_pivot(transforms: Sequence[np.ndarray]) -> PivotResult:
         sample_count=len(transforms),
         rms_m=float(np.sqrt(np.mean(np.square(errors_array)))),
         max_error_m=float(np.max(errors_array)),
+        residuals_m=errors_array,
         rotation_spread_deg=rotation_spread_deg(transforms),
         condition_number=float(singular_values[0] / singular_values[-1]),
     )

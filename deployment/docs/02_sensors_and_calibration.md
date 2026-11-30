@@ -691,6 +691,51 @@ ros2 run tf2_ros tf2_echo right_tool0 camera_right_wrist_link
 ros2 run tf2_ros tf2_echo world right_link7
 ```
 
+### 10.1.1 拖动示教采集（NERO v1.12 及以上）
+
+驱动为 NERO 提供 `/set_freedrive` 服务，用于进入和退出零力拖动模式。进入
+前必须使能电机并关闭外部控制门；进入后驱动会拒绝所有轨迹和直接运动命令。
+退出时驱动会切回受控模式，并把退出瞬间的关节角作为保持目标。
+
+右臂示例：
+
+```bash
+ros2 service call /right/control_enable std_srvs/srv/SetBool "{data: false}"
+ros2 service call /right/enable_agx_arm std_srvs/srv/SetBool "{data: true}"
+ros2 service call /right/set_freedrive std_srvs/srv/SetBool "{data: true}"
+```
+
+此时可手扶机械臂调整姿态。确认针尖对准固定针后停止施力，再退出拖动：
+
+```bash
+ros2 service call /right/set_freedrive std_srvs/srv/SetBool "{data: false}"
+```
+
+等待机械臂稳定后采样。稳定窗口内不要继续碰机械臂或针。状态可检查：
+
+```bash
+ros2 topic echo --once /right/feedback/freedrive_active
+ros2 topic echo --once /right/feedback/arm_status
+```
+
+NERO v1.21 实测状态：
+
+| 状态 | `ctrl_mode` | SDK 普通反馈 | SDK leader 反馈 | ROS `/feedback/joint_states` |
+| --- | ---: | ---: | ---: | --- |
+| 受控/follower | `6` | 约 `200 Hz` | `0 Hz` | 普通反馈 |
+| 拖动/leader | `1` | `0 Hz` | 约 `200 Hz` | 自动转发 leader 反馈 |
+
+不能只根据 `ctrl_mode` 判断拖动状态，应以
+`/feedback/freedrive_active` 和两路底层关节反馈是否新鲜为准。
+
+安全要求：
+
+- 同一时间只允许一个 CAN 控制源，禁止同时运行厂商 Web/SDK 和 ROS 驱动；
+- 拖动期间禁止 MoveIt、轨迹桥或其他节点发送运动命令；
+- 退出拖动后确认关节角保持稳定，再松手或采样；
+- 急停时会先退出 freedrive、恢复受控模式并保持当前关节角；
+- `leader` 模式下不要直接失能电机，必须先退出 freedrive。
+
 ### 10.2 采集与求解
 
 ```bash
@@ -703,6 +748,23 @@ ros2 run dual_nero_calibration calibrate_gripper_tcp \
 - 拒绝与所有已采姿态旋转差小于 `5 deg` 的样本；
 - 要求总旋转跨度至少 `15 deg`；
 - 检查枢轴 RMS `< 2 mm`、条件数 `< 1e5`。
+
+无弹簧平衡器时建议使用稳定窗口自动采样。退出 freedrive 并松手后，脚本只在
+姿态稳定且 `freedrive_active=false` 时自动记录一个姿态：
+
+```bash
+ros2 run dual_nero_calibration calibrate_gripper_tcp \
+  --side right --samples 12 --strict --auto-stable \
+  --settle-sec 0.8 --stable-window-sec 0.8 \
+  --min-stable-samples 20 \
+  --max-pos-std-mm 0.1 --max-pos-span-mm 0.3 \
+  --max-rot-std-deg 0.05
+```
+
+自动模式会等待新的稳定姿态；同一姿态不会重复计数。每次应先用 freedrive
+粗对针，退出并保持后完全松手，等脚本打印 `captured` 后再移动到下一姿态。
+如果没有 `feedback/freedrive_active` 发布者，可临时追加
+`--ignore-freedrive-state`，但不建议在正式采样中使用。
 
 左侧把 `right` 改为 `left`。左右必须分别标定，不能互相复制。
 

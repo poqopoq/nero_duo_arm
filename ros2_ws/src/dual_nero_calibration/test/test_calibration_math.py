@@ -12,11 +12,13 @@ from dual_nero_calibration.board_quality import (
 from dual_nero_calibration.common import (
     invert_transform,
 )
+from dual_nero_calibration.calibrate_gripper_tcp import _parse_sample_indices
 from dual_nero_calibration.gripper_tcp import (
     DEFAULT_TCP_RPY,
     driver_offset,
     fit_opening_map,
     solve_pivot,
+    summarize_transform_window,
     urdf_tcp_origin,
 )
 from dual_nero_calibration.frame_selection import select_diverse_indices
@@ -136,6 +138,8 @@ def test_pivot_recovers_tcp_translation():
     np.testing.assert_allclose(
         result.pivot_xyz_base, pivot, atol=1e-10, rtol=0.0)
     assert result.rms_m < 1e-10
+    assert result.residuals_m.shape == (12,)
+    assert result.max_error_m < 1e-10
     assert result.rotation_spread_deg > 20.0
 
 
@@ -144,6 +148,51 @@ def test_pivot_rejects_degenerate_orientation_set():
                            [0.1, 0.2, 0.3])
     with pytest.raises(ValueError, match='degenerate'):
         solve_pivot([transform.copy() for _ in range(5)])
+
+
+def test_stable_transform_window_reports_small_noise():
+    center = _transform(
+        Rotation.from_euler('xyz', [0.2, -0.1, 0.3]),
+        [0.42, -0.11, 0.19],
+    )
+    transforms = []
+    for index in range(25):
+        jitter = np.array([index % 2, (index // 2) % 2, 0.0]) * 1e-5
+        transforms.append(center.copy())
+        transforms[-1][:3, 3] += jitter - 5e-6
+
+    result = summarize_transform_window(transforms)
+
+    assert result.sample_count == 25
+    assert result.position_std_m < 1e-5
+    assert result.position_max_dev_m < 2e-5
+    assert result.rotation_std_deg < 1e-8
+    np.testing.assert_allclose(
+        result.transform[:3, 3], center[:3, 3], atol=1e-5, rtol=0.0)
+
+
+def test_stable_transform_window_detects_motion():
+    transforms = []
+    for index in range(20):
+        transforms.append(_transform(
+            Rotation.from_euler('xyz', [0.0, 0.0, index * 0.01]),
+            [0.4 + index * 0.001, -0.1, 0.2],
+        ))
+
+    result = summarize_transform_window(transforms)
+
+    assert result.position_std_m > 5e-4
+    assert result.position_max_dev_m > 1e-3
+    assert result.rotation_std_deg > 0.1
+
+
+def test_parse_sample_indices_supports_ranges():
+    assert _parse_sample_indices('2, 5, 8-10') == {2, 5, 8, 9, 10}
+    assert _parse_sample_indices('') == set()
+    with pytest.raises(ValueError, match='invalid sample index'):
+        _parse_sample_indices('0')
+    with pytest.raises(ValueError, match='invalid sample index'):
+        _parse_sample_indices('7-5')
 
 
 def test_default_tcp_matches_urdf_and_driver_contract():

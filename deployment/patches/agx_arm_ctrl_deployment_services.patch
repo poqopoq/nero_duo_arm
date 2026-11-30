@@ -1,0 +1,463 @@
+diff --git a/src/agx_arm_ctrl/agx_arm_ctrl/agx_arm_ctrl_single_node.py b/src/agx_arm_ctrl/agx_arm_ctrl/agx_arm_ctrl_single_node.py
+index 0dbcb1f..0c77327 100644
+--- a/src/agx_arm_ctrl/agx_arm_ctrl/agx_arm_ctrl_single_node.py
++++ b/src/agx_arm_ctrl/agx_arm_ctrl/agx_arm_ctrl_single_node.py
+@@ -11,14 +11,16 @@ from pyAgxArm import (
+     create_agx_arm_config,
+     AgxArmFactory,
+     ArmModel,
++    NeroFW,
+     PiperFW,
+     resolve_firmware_profile,
+ )
+ from rclpy.node import Node
+ from sensor_msgs.msg import JointState
++from std_msgs.msg import Bool
+ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+ from builtin_interfaces.msg import Time
+-from std_srvs.srv import SetBool, Empty
++from std_srvs.srv import Empty, SetBool, Trigger
+ from geometry_msgs.msg import Pose, PoseStamped, PoseArray
+ from scipy.spatial.transform import Rotation as R
+ 
+@@ -177,6 +179,8 @@ class AgxArmRosNode(Node):
+         self.enable_flag = False
+         self.control_ready = False
+         self._control_ready_logged = False
++        self.freedrive_active = False
++        self._freedrive_block_logged = False
+         self.cpv_cv_configured_joints = set()
+         self.arm_joint_names = list()
+         self.arm_joint_count = 0
+@@ -344,6 +348,9 @@ class AgxArmRosNode(Node):
+         self.leader_joint_states_pub = self.create_publisher(
+             JointState, "feedback/leader_joint_states", 1
+         )
++        self.freedrive_active_pub = self.create_publisher(
++            Bool, "feedback/freedrive_active", 1
++        )
+         if self.gripper is not None:
+             self.gripper_status_pub = self.create_publisher(
+                 DiagnosticArray, "feedback/gripper_status", 1
+@@ -397,8 +404,13 @@ class AgxArmRosNode(Node):
+     def _setup_services(self):
+         self.create_service(SetBool, "enable_agx_arm", self._enable_callback)
+         self.create_service(SetBool, "control_enable", self._control_gate_callback)
++        self.create_service(SetBool, "set_freedrive", self._set_freedrive_callback)
+         self.create_service(Empty, "move_home", self._move_home_callback)
+         self.create_service(Empty, "emergency_stop", self._emergency_stop_callback)
++        self.create_service(
++            Trigger, "clear_joint_error", self._clear_joint_error_callback)
++        self.create_service(
++            Trigger, "reset_motion", self._reset_motion_callback)
+         if not self.is_switch_seamlessly:
+             self.create_service(Empty, "exit_teach_mode", self._exit_teach_mode_callback)
+ 
+@@ -418,9 +430,10 @@ class AgxArmRosNode(Node):
+ 
+     def _check_arm_ready(self) -> bool:
+         joint_states = self.agx_arm.get_joint_angles()
+-        if joint_states is None or joint_states.hz <= 0:
+-            return False
+-        return True
++        if joint_states is not None and joint_states.hz > 0:
++            return True
++        leader_states = self.agx_arm.get_leader_joint_angles()
++        return leader_states is not None and leader_states.hz > 0
+ 
+     def _check_can_control(self) -> bool:
+         if not self.control_ready:
+@@ -433,6 +446,13 @@ class AgxArmRosNode(Node):
+         if not self.enable_flag:
+             self.get_logger().warn("Agx_arm is not enabled, cannot control")
+             return False
++        if self.freedrive_active:
++            if not self._freedrive_block_logged:
++                self.get_logger().info(
++                    "Freedrive is active; motion commands are blocked until "
++                    "set_freedrive is disabled")
++                self._freedrive_block_logged = True
++            return False
+         if not self.control_enabled:
+             if not self._control_gate_block_logged:
+                 self.get_logger().info(
+@@ -441,6 +461,7 @@ class AgxArmRosNode(Node):
+                 self._control_gate_block_logged = True
+             return False
+         self._control_gate_block_logged = False
++        self._freedrive_block_logged = False
+         return True
+ 
+     def _create_pose_cmd(self, pose: Pose) -> list:
+@@ -590,7 +611,17 @@ class AgxArmRosNode(Node):
+         return result
+ 
+     def _publish_joint_states(self):
+-        joint_states = self.agx_arm.get_joint_angles()
++        joint_states = None
++        if self.freedrive_active:
++            leader_states = self.agx_arm.get_leader_joint_angles()
++            if leader_states is not None and leader_states.hz > 0:
++                joint_states = leader_states
++        if joint_states is None:
++            joint_states = self.agx_arm.get_joint_angles()
++        if joint_states is None or joint_states.hz <= 0:
++            leader_states = self.agx_arm.get_leader_joint_angles()
++            if leader_states is not None and leader_states.hz > 0:
++                joint_states = leader_states
+         if joint_states is None or joint_states.hz <= 0:
+             return
+ 
+@@ -598,10 +629,14 @@ class AgxArmRosNode(Node):
+         efforts = []
+         for joint_index in range(1, self.arm_joint_count+1):
+             ms = self.agx_arm.get_motor_states(joint_index)
+-            if ms is None:
++            if ms is None and not self.freedrive_active:
+                 return
+-            velocitys.append(ms.msg.velocity)
+-            efforts.append(ms.msg.torque)
++            if ms is None:
++                velocitys.append(0.0)
++                efforts.append(0.0)
++            else:
++                velocitys.append(ms.msg.velocity)
++                efforts.append(ms.msg.torque)
+ 
+         msg = JointState()
+         msg.header.stamp = self._float_to_ros_time(joint_states.timestamp)
+@@ -647,6 +682,10 @@ class AgxArmRosNode(Node):
+         self.tcp_pose_pub.publish(msg)
+ 
+     def _publish_status(self):
++        freedrive_msg = Bool()
++        freedrive_msg.data = self.freedrive_active
++        self.freedrive_active_pub.publish(freedrive_msg)
++
+         msg = DiagnosticArray()
+         msg.header.stamp = self.get_clock().now().to_msg()
+         now = time.time()
+@@ -740,6 +779,7 @@ class AgxArmRosNode(Node):
+                 "motion_status", "trajectory_num",
+             )
+         }
++        values["freedrive_active"] = self.freedrive_active
+         values["err_status"] = feedback.err_code
+         values["joint_angle_limit"] = [
+             getattr(feedback.err_status, f"joint_{index}_angle_limit")
+@@ -761,7 +801,7 @@ class AgxArmRosNode(Node):
+ 
+     def _publish_leader_joint_states(self):
+         leader_joint_angles = self.agx_arm.get_leader_joint_angles()
+-        if leader_joint_angles is None:
++        if leader_joint_angles is None or leader_joint_angles.hz <= 0:
+             return
+ 
+         msg = JointState()
+@@ -1121,6 +1161,127 @@ class AgxArmRosNode(Node):
+         except ValueError as e:
+             self.get_logger().error(f"hand control param error: {e}")
+ 
++    ### freedrive helpers
++    def _uses_follower_mode_on_exit(self) -> bool:
++        """Return True when this NERO firmware needs set_follower_mode()."""
++        if self.firmware_profile in (
++                NeroFW.V112, NeroFW.V120, NeroFW.V121):
++            return True
++        if not self.firmware_version:
++            return False
++        try:
++            parts = self.firmware_version.split(".")
++            return (int(parts[0]), int(parts[1][:2])) >= (1, 12)
++        except (IndexError, ValueError):
++            return False
++
++    def _wait_for_leader_feedback(self, timeout: float = 3.0) -> bool:
++        deadline = time.monotonic() + timeout
++        while time.monotonic() < deadline and rclpy.ok():
++            leader_states = self.agx_arm.get_leader_joint_angles()
++            if leader_states is not None and leader_states.hz > 0:
++                return True
++            time.sleep(0.05)
++        return False
++
++    def _wait_for_normal_feedback(self, timeout: float = 3.0) -> bool:
++        deadline = time.monotonic() + timeout
++        while time.monotonic() < deadline and rclpy.ok():
++            joint_states = self.agx_arm.get_joint_angles()
++            if joint_states is not None and joint_states.hz > 0:
++                return True
++            time.sleep(0.05)
++        return False
++
++    def _current_arm_joint_positions(self) -> Optional[list[float]]:
++        joint_states = None
++        if self.freedrive_active:
++            leader_states = self.agx_arm.get_leader_joint_angles()
++            if leader_states is not None and leader_states.hz > 0:
++                joint_states = leader_states
++        if joint_states is None:
++            joint_states = self.agx_arm.get_joint_angles()
++        if joint_states is None or joint_states.hz <= 0:
++            leader_states = self.agx_arm.get_leader_joint_angles()
++            if leader_states is not None and leader_states.hz > 0:
++                joint_states = leader_states
++        if joint_states is None or joint_states.hz <= 0:
++            return None
++        positions = list(joint_states.msg)
++        if len(positions) < self.arm_joint_count:
++            return None
++        return [float(value) for value in positions[:self.arm_joint_count]]
++
++    def _enter_freedrive(self) -> bool:
++        if self.freedrive_active:
++            return True
++        if not self.enable_flag:
++            self.get_logger().error(
++                "Cannot enter freedrive before enabling the arm")
++            return False
++
++        self.control_enabled = False
++        try:
++            self.agx_arm.set_leader_mode()
++            if not self._wait_for_leader_feedback(timeout=3.0):
++                self.get_logger().error(
++                    "Leader mode was requested but leader joint feedback "
++                    "was not observed; restoring controlled mode")
++                self._restore_controlled_mode()
++                return False
++        except Exception as exc:
++            self.get_logger().error(f"Failed to enter freedrive: {exc}")
++            return False
++
++        self.freedrive_active = True
++        self._freedrive_block_logged = False
++        self.is_mit_mode = False
++        self.get_logger().info(
++            "Freedrive active; control gate closed and motion commands blocked")
++        return True
++
++    def _restore_controlled_mode(self) -> bool:
++        try:
++            if self._uses_follower_mode_on_exit():
++                self.agx_arm.set_follower_mode()
++            else:
++                self.agx_arm.set_normal_mode()
++            return self._wait_for_normal_feedback(timeout=3.0)
++        except Exception as exc:
++            self.get_logger().error(
++                f"Failed to restore controlled mode after freedrive: {exc}")
++            return False
++
++    def _leave_freedrive(self, hold_current: bool = True) -> bool:
++        if not self.freedrive_active:
++            return True
++
++        hold_positions = self._current_arm_joint_positions()
++        if hold_positions is None:
++            self.get_logger().error(
++                "Cannot leave freedrive without fresh joint feedback")
++            return False
++
++        if not self._restore_controlled_mode():
++            self.get_logger().error(
++                "Freedrive exit failed; keeping motion commands blocked")
++            return False
++
++        self.freedrive_active = False
++        self._freedrive_block_logged = False
++        if hold_current:
++            try:
++                self.agx_arm.move_j(hold_positions)
++                self.is_mit_mode = False
++                time.sleep(0.2)
++            except Exception as exc:
++                self.get_logger().error(
++                    f"Controlled mode restored but hold command failed: {exc}")
++                return False
++        self.get_logger().info(
++            "Freedrive disabled; current joint positions commanded as hold target")
++        return True
++
+     ### service callbacks
+     def _enable_callback(self, request, response):
+         try:
+@@ -1128,6 +1289,10 @@ class AgxArmRosNode(Node):
+                 response.success = False
+                 response.message = "Agx_arm is not connected"
+                 self.get_logger().warn("Agx_arm is not connected, cannot set enable state")
++            elif not request.data and self.freedrive_active:
++                response.success = False
++                response.message = "Exit freedrive before disabling the arm"
++                self.get_logger().warn(response.message)
+             elif request.data:
+                 response.success = True if self._enable_arm(True) else False
+                 response.message = "Agx_arm enabled" if response.success else "Failed to enable Agx_arm"
+@@ -1145,6 +1310,9 @@ class AgxArmRosNode(Node):
+         try:
+             if not self._check_arm_ready():
+                 self.get_logger().warn("Agx_arm is not connected, cannot move to home position")
++            elif self.freedrive_active:
++                self.get_logger().warn(
++                    "Exit freedrive before moving to the home position")
+             elif not self.enable_flag:
+                 self.get_logger().warn("Agx_arm is not enabled, cannot move to home position")
+             else:
+@@ -1159,6 +1327,11 @@ class AgxArmRosNode(Node):
+         return response
+ 
+     def _control_gate_callback(self, request, response):
++        if request.data and self.freedrive_active:
++            response.success = False
++            response.message = "Exit freedrive before opening the control gate"
++            self.get_logger().warn(response.message)
++            return response
+         self.control_enabled = request.data
+         self._control_gate_block_logged = False
+         state = "opened" if request.data else "closed"
+@@ -1167,6 +1340,39 @@ class AgxArmRosNode(Node):
+         self.get_logger().info(response.message)
+         return response
+ 
++    def _set_freedrive_callback(self, request, response):
++        try:
++            if not self.is_nero:
++                response.success = False
++                response.message = "Freedrive is only supported for NERO arms"
++                return response
++            if not self._check_arm_ready():
++                response.success = False
++                response.message = "Agx_arm is not connected"
++                return response
++
++            if request.data:
++                success = self._enter_freedrive()
++                response.success = success
++                response.message = (
++                    "Freedrive enabled" if success
++                    else "Failed to enable freedrive")
++            elif not self.freedrive_active:
++                response.success = True
++                response.message = "Freedrive already disabled"
++            else:
++                success = self._leave_freedrive(hold_current=True)
++                response.success = success
++                response.message = (
++                    "Freedrive disabled; current position held" if success
++                    else "Failed to disable freedrive")
++            self.get_logger().info(response.message)
++        except Exception as exc:
++            response.success = False
++            response.message = f"Freedrive transition failed: {exc}"
++            self.get_logger().error(response.message)
++        return response
++
+     def _emergency_stop_callback(self, request, response):
+         """Emergency stop: use is_switch_seamlessly flag to decide MIT vs move_j."""
+         try:
+@@ -1177,6 +1383,13 @@ class AgxArmRosNode(Node):
+                 self.get_logger().warn("Agx_arm is not enabled, cannot perform emergency stop")
+                 return response
+ 
++            if self.freedrive_active and not self._leave_freedrive(
++                    hold_current=True):
++                self.get_logger().error(
++                    "Emergency stop could not restore controlled mode from "
++                    "freedrive; control gate remains closed")
++                return response
++
+             js = self.agx_arm.get_joint_angles()
+             if js is None or js.hz <= 0:
+                 self.get_logger().warn("No valid joint angles, cannot perform emergency stop")
+@@ -1194,6 +1407,79 @@ class AgxArmRosNode(Node):
+             self.get_logger().error(f"Emergency stop failed: {e}")
+         return response
+ 
++    def _clear_joint_error_callback(self, request, response):
++        """Send the NERO joint-driver fault-clear command.
++
++        This only clears latched joint-driver faults. It does not reset the
++        motion controller, release brakes, enable motors, or move the arm.
++        """
++        try:
++            if not self._check_arm_ready():
++                response.success = False
++                response.message = "Agx_arm is not connected"
++                return response
++
++            self.agx_arm.clear_joint_error(255)
++            time.sleep(0.2)
++            arm_status = self.agx_arm.get_arm_status()
++            if arm_status is None:
++                response.success = True
++                response.message = (
++                    "Joint fault-clear command sent; arm status is unavailable")
++            else:
++                response.success = True
++                response.message = (
++                    "Joint fault-clear command sent; "
++                    f"arm_status={arm_status.msg.arm_status}, "
++                    f"err_status={arm_status.msg.err_code}")
++            self.get_logger().info(response.message)
++        except Exception as e:
++            response.success = False
++            response.message = f"Clear joint fault failed: {e}"
++            self.get_logger().error(response.message)
++        return response
++
++    def _reset_motion_callback(self, request, response):
++        """Recover the motion controller from an emergency-stop/fault state.
++
++        The external control gate must be closed so this cannot run while the
++        webapp or another client is allowed to send motion commands.
++        """
++        try:
++            if self.freedrive_active:
++                response.success = False
++                response.message = "Exit freedrive before resetting motion"
++                return response
++            if self.control_enabled:
++                response.success = False
++                response.message = (
++                    "Close the control gate before resetting the motion controller")
++                return response
++            if not self._check_arm_ready():
++                response.success = False
++                response.message = "Agx_arm is not connected"
++                return response
++
++            self.agx_arm.reset()
++            time.sleep(0.2)
++            arm_status = self.agx_arm.get_arm_status()
++            if arm_status is None:
++                response.success = True
++                response.message = (
++                    "Motion-controller reset command sent; arm status is unavailable")
++            else:
++                response.success = True
++                response.message = (
++                    "Motion-controller reset command sent; "
++                    f"arm_status={arm_status.msg.arm_status}, "
++                    f"err_status={arm_status.msg.err_code}")
++            self.get_logger().info(response.message)
++        except Exception as e:
++            response.success = False
++            response.message = f"Reset motion controller failed: {e}"
++            self.get_logger().error(response.message)
++        return response
++
+     def _exit_teach_mode_callback(self, request, response):
+         try:
+             arm_status = self.agx_arm.get_arm_status()
+diff --git a/src/agx_arm_ctrl/package.xml b/src/agx_arm_ctrl/package.xml
+index 03fb6a4..cb7cb3b 100644
+--- a/src/agx_arm_ctrl/package.xml
++++ b/src/agx_arm_ctrl/package.xml
+@@ -9,6 +9,7 @@
+ 
+   <depend>rclpy</depend>
+   <depend>sensor_msgs</depend>
++  <depend>std_msgs</depend>
+   <depend>diagnostic_msgs</depend>
+   <depend>geometry_msgs</depend>
+   <depend>std_srvs</depend>

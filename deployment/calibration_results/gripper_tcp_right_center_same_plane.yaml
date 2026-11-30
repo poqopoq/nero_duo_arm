@@ -1,0 +1,64 @@
+gripper_tcp:
+  side: right
+  base_frame: world
+  link_frame: right_link7
+  source_calibration: gripper_tcp_right_filtered.yaml
+  target: gripper_center
+  reference_plane_description: needle tip 6 cm and gripper center 21.5 cm measured
+    from the same plane along the same tool axis
+  needle_tip_plane_m: 0.06
+  gripper_center_plane_m: 0.215
+  needle_tip_to_center_delta_m: 0.155
+  calibrated_needle_tip_tool0_z_m: 0.09764789140010523
+  calibrated_gripper_center_tool0_z_m: 0.2526478914001052
+  needle_tip_xyz_link7_m:
+  - 0.12864790094852638
+  - -0.001006658447532116
+  - -0.019894220789872793
+  tcp_xyz_link7_m:
+  - 0.283647900946435
+  - -0.0010072277943231197
+  - -0.019894790136663808
+  tcp_rpy_link7_rad:
+  - -1.5708
+  - 0.0
+  - -1.5708
+  driver_tcp_offset:
+  - 0.283647900946435
+  - -0.0010072277943231197
+  - -0.019894790136663808
+  - -1.5708
+  - 0.0
+  - -1.5708
+  urdf_args:
+    right_tcp_x: 0.0010062997667572222
+    right_tcp_y: -0.0036061378908845455
+    right_tcp_z: 0.2526478914001052
+  urdf_tcp_rpy_rad:
+  - 0.0
+  - 0.0
+  - 0.0
+  source_pivot_rms_m: 0.0018945497579183279
+  source_pivot_max_error_m: 0.0027956423521876086
+  excluded_sample_indices:
+  - 1
+  - 2
+  - 5
+  - 6
+  - 7
+  - 9
+  - 10
+  - 16
+  used_sample_indices:
+  - 3
+  - 4
+  - 8
+  - 11
+  - 12
+  - 13
+  - 14
+  - 15
+  status: PASS_FILTERED_CENTER_DERIVED
+  warning: Derived from filtered needle-tip calibration. Both 6 cm and 21.5 cm are
+    assumed measured from the same plane along tool0 +Z. Verify the physical direction
+    before deployment.
