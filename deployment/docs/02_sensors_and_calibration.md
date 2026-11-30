@@ -492,6 +492,8 @@ ros2 run dual_nero_calibration capture_auto \
 
 - 默认关节速度 `0.35 rad/s`、单步关节增量上限 `22 deg`、关节限位留 4 deg；
   `--joint-speed-rad-s`、`--max-joint-step-deg`、`--limit-margin-deg` 可调。
+- 采图前要求最近 `0.3 s` 的运动小于 `1 mm / 0.2 deg`，并连续保持
+  `--stable-hold-sec`（默认 1 秒）后才允许采集；不要只依赖单次瞬时判断。
 - 必须有人现场监护；Ctrl-C 会取消当前轨迹目标。
 - 启动时比较 URDF 正运动学与 `world -> tool0` 的 TF，差超过 10 mm / 1 deg
   直接退出，提示描述文件的 xacro 参数不一致。

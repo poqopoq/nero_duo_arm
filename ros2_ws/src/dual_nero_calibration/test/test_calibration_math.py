@@ -644,6 +644,31 @@ def _planner_setup():
     return pattern, object_points, camera_matrix, T_base_board, T_tool_camera, corners
 
 
+def test_project_round_trips_nonidentity_camera_transform():
+    from dual_nero_calibration.pose_planner import board_corners_in_base, project
+
+    pattern, object_points, camera_matrix, T_base_board, _, _ = _planner_setup()
+    T_base_camera = np.eye(4)
+    T_base_camera[:3, :3] = Rotation.from_euler(
+        'xyz', [12.0, -18.0, 7.0], degrees=True).as_matrix()
+    T_base_camera[:3, 3] = [0.12, -0.08, 0.33]
+    corners_base = board_corners_in_base(T_base_board, object_points)
+
+    pixels = project(corners_base, T_base_camera, camera_matrix)
+    expected_camera = (
+        np.linalg.inv(T_base_camera)
+        @ np.column_stack([corners_base, np.ones(len(corners_base))]).T
+    ).T[:, :3]
+    expected_normalized = (
+        expected_camera[:, :2] / expected_camera[:, 2, None])
+    expected_pixels = (
+        expected_normalized @ camera_matrix[:2, :2].T
+        + camera_matrix[:2, 2])
+
+    np.testing.assert_allclose(pixels[:, :2], expected_pixels, atol=1e-9)
+    np.testing.assert_allclose(pixels[:, 2], expected_camera[:, 2], atol=1e-9)
+
+
 def test_view_ok_accepts_board_in_front_and_rejects_off_axis_views():
     from dual_nero_calibration.pose_planner import ViewLimits, view_ok
 
@@ -656,7 +681,7 @@ def test_view_ok_accepts_board_in_front_and_rejects_off_axis_views():
     assert 0.0 <= score <= 1.0
 
     behind = np.eye(4)
-    behind[:3, 3] = [0.0, 0.0, -0.45]
+    behind[:3, 3] = [0.0, 0.0, 0.90]
     ok, _, _ = view_ok(behind, corners, camera_matrix, (640, 480), pattern, limits)
     assert not ok
 

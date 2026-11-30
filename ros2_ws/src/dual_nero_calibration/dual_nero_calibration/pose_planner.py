@@ -40,7 +40,10 @@ def board_corners_in_base(T_base_board: np.ndarray,
 
 def project(points_base: np.ndarray, T_base_camera: np.ndarray,
             camera_matrix: np.ndarray) -> np.ndarray:
-    camera = points_base @ T_base_camera[:3, :3].T + T_base_camera[:3, 3]
+    # T_base_camera maps camera coordinates into the base frame.  The
+    # projection needs the inverse direction, so rotate the translated
+    # base-frame points by R^T (equivalently, row vectors by R).
+    camera = (points_base - T_base_camera[:3, 3]) @ T_base_camera[:3, :3]
     depth = camera[:, 2]
     normalized = camera[:, :2] / np.where(
         np.abs(depth)[:, None] < 1e-9, 1e-9, depth[:, None])

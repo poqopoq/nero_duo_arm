@@ -327,18 +327,29 @@ class AutoCapture(Node):
                 f'rms={detection.reprojection_rms_px:.3f} px')
 
     def wait_stationary(self, timeout: float) -> bool:
+        """Wait for a continuous stable hold, not just one acceptable sample."""
         deadline = time.monotonic() + timeout
+        stable_since = None
         while time.monotonic() < deadline and rclpy.ok():
             if self.latest_image is None:
+                stable_since = None
                 time.sleep(0.05)
                 continue
             motion = self._tool_motion(self._stamp_ns(self.latest_image))
             if motion is None:
+                stable_since = None
                 time.sleep(0.05)
                 continue
             translation, rotation, _ = motion
-            if (translation <= self.args.max_stationary_translation_mm / 1000.0
-                    and rotation <= self.args.max_stationary_rotation_deg):
+            stable = (
+                translation <= self.args.max_stationary_translation_mm / 1000.0
+                and rotation <= self.args.max_stationary_rotation_deg)
+            now = time.monotonic()
+            if not stable:
+                stable_since = None
+            elif stable_since is None:
+                stable_since = now
+            elif now - stable_since >= self.args.stable_hold_sec:
                 return True
             time.sleep(0.05)
         return False
@@ -416,6 +427,8 @@ class AutoCapture(Node):
         return True, f'FK matches TF within {distance:.2f} mm / {angle:.2f} deg'
 
     def plan(self, count: int):
+        if not self.wait_stationary(self.args.stationary_timeout_sec):
+            raise RuntimeError('arm did not settle before seed capture')
         ok, message = self.check_fk()
         self.get_logger().info(f'FK self-check: {message}')
         if not ok:
@@ -488,6 +501,7 @@ class AutoCapture(Node):
             self._finish()
             return 0
 
+        aborted = False
         for index, candidate in enumerate(candidates):
             if len(self.saved) >= self.args.samples:
                 break
@@ -547,6 +561,9 @@ def parse_args():
     parser.add_argument('--joint-speed-rad-s', type=float, default=0.35)
     parser.add_argument('--min-move-sec', type=float, default=2.0)
     parser.add_argument('--stationary-timeout-sec', type=float, default=8.0)
+    parser.add_argument('--stable-hold-sec', type=float, default=1.0,
+                        help='Require this much continuous stationary time '
+                             'before seed or sample capture')
     parser.add_argument('--startup-timeout-sec', type=float, default=20.0)
     parser.add_argument('--max-stationary-translation-mm', type=float,
                         default=1.0)
