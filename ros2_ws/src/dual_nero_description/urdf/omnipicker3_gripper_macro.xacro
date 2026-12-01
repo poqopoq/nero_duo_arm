@@ -16,64 +16,40 @@
     the ROS/MoveIt master joint; use it for the control contract and calibrate
     the displayed jaw motion against hardware.
   -->
-  <xacro:macro name="omnipicker3_gripper" params="prefix parent ft_sensor_length:=0.025 connector_length:=0.0175 pinch_offset:=0.128 *origin">
+  <!-- The deployed stack is connector + sensor + connector.  All three are
+       rigidly mounted, so represent them as one 68 mm adapter link.  The
+       OP3 mounting face to the two-finger pinch centre is 177 mm. -->
+  <xacro:macro name="omnipicker3_gripper" params="prefix parent adapter_length:=0.068 pinch_offset:=0.177 *origin">
     <joint name="${prefix}op3_mount_joint" type="fixed">
       <xacro:insert_block name="origin" />
       <parent link="${parent}" />
-      <child link="${prefix}op3_ft_sensor_link" />
+      <child link="${prefix}op3_adapter_link" />
     </joint>
-    <link name="${prefix}op3_ft_sensor_link">
+    <link name="${prefix}op3_adapter_link">
       <inertial>
-        <origin xyz="0 0 ${ft_sensor_length / 2.0}" rpy="0 0 0" />
-        <mass value="0.22" />
-        <inertia ixx="7.88e-05" ixy="0" ixz="0" iyy="7.88e-05" iyz="0" izz="1.35e-04" />
+        <origin xyz="0 0 ${adapter_length / 2.0}" rpy="0 0 0" />
+        <mass value="0.34" />
+        <inertia ixx="2.57e-04" ixy="0" ixz="0" iyy="2.57e-04" iyz="0" izz="2.39e-04" />
       </inertial>
       <visual>
-        <origin xyz="0 0 ${ft_sensor_length / 2.0}" rpy="0 0 0" />
+        <origin xyz="0 0 ${adapter_length / 2.0}" rpy="0 0 0" />
         <geometry>
-          <cylinder radius="0.0325" length="${ft_sensor_length}" />
+          <box size="0.065 0.065 ${adapter_length}" />
         </geometry>
-        <material name="op3_sensor_dark">
-          <color rgba="0.18 0.19 0.21 1" />
+        <material name="op3_adapter_dark">
+          <color rgba="0.12 0.13 0.15 1" />
         </material>
       </visual>
       <collision>
-        <origin xyz="0 0 ${ft_sensor_length / 2.0}" rpy="0 0 0" />
+        <origin xyz="0 0 ${adapter_length / 2.0}" rpy="0 0 0" />
         <geometry>
-          <cylinder radius="0.0325" length="${ft_sensor_length}" />
+          <box size="0.065 0.065 ${adapter_length}" />
         </geometry>
       </collision>
     </link>
-    <joint name="${prefix}op3_sensor_to_connector_joint" type="fixed">
-      <origin xyz="0 0 ${ft_sensor_length}" rpy="0 0 0" />
-      <parent link="${prefix}op3_ft_sensor_link" />
-      <child link="${prefix}op3_connector_link" />
-    </joint>
-    <link name="${prefix}op3_connector_link">
-      <inertial>
-        <origin xyz="0 0 ${connector_length / 2.0}" rpy="0 0 0" />
-        <mass value="0.12" />
-        <inertia ixx="4.53e-05" ixy="0" ixz="0" iyy="4.53e-05" iyz="0" izz="8.45e-05" />
-      </inertial>
-      <visual>
-        <origin xyz="0 0 ${connector_length / 2.0}" rpy="0 0 0" />
-        <geometry>
-          <box size="0.065 0.065 ${connector_length}" />
-        </geometry>
-        <material name="op3_connector_black">
-          <color rgba="0.08 0.08 0.09 1" />
-        </material>
-      </visual>
-      <collision>
-        <origin xyz="0 0 ${connector_length / 2.0}" rpy="0 0 0" />
-        <geometry>
-          <box size="0.065 0.065 ${connector_length}" />
-        </geometry>
-      </collision>
-    </link>
-    <joint name="${prefix}op3_connector_to_base_joint" type="fixed">
-      <origin xyz="0 0 ${connector_length}" rpy="0 0 0" />
-      <parent link="${prefix}op3_connector_link" />
+    <joint name="${prefix}op3_adapter_to_base_joint" type="fixed">
+      <origin xyz="0 0 ${adapter_length}" rpy="0 0 0" />
+      <parent link="${prefix}op3_adapter_link" />
       <child link="${prefix}op3_base_link" />
     </joint>
     <link name="${prefix}op3_base_link">

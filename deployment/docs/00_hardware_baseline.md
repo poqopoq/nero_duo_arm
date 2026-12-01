@@ -59,8 +59,9 @@ table front edge: world.x = -0.06 m
 left base:  xyz = [0, +0.30, 0], yaw = pi
 right base: xyz = [0, -0.30, 0], yaw = pi
 基座中心距: 0.60 m
-TCP: tool0 沿工具轴 +0.1705 m，到 OmniPicker 3 两指夹持中心的网格估计值
-夹爪总长: 闭合状态 tool0 到指尖 0.265 m（含 25 mm 力传感器 + 17.5 mm 连接块）
+TCP: tool0 沿工具轴 +0.245 m，到 OmniPicker 3 两指夹持中心的当前估计值
+连接件栈: 连接件 + 传感器 + 连接件，合并为 68 mm 刚性连接件
+OP3 外形: 安装面到指尖的官方范围为 163～188 mm
 ```
 
 模型检查：

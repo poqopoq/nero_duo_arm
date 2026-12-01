@@ -278,7 +278,7 @@ class WebappNode(Node):
         self.declare_parameter('right_base_yaw', 3.141592653589793)
         self.declare_parameter('include_gripper', True)
         tcp_defaults = {
-            'x': 0.0, 'y': 0.0, 'z': 0.1705,
+            'x': 0.0, 'y': 0.0, 'z': 0.245,
             'roll': 0.0, 'pitch': 0.0, 'yaw': 0.0,
         }
         for side in SIDES:

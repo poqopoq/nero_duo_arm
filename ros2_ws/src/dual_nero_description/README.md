@@ -17,10 +17,10 @@ so this package exposes those joints as passive and does not invent coupling
 ratios. For the ROS control and MoveIt contract, `<side>_op3_joint1` is the
 master joint, with a corrected SI range of `0..0.02 m`.
 
-The initial pinching-point estimate is `0.128 m` from the OP3 mounting face. The deployed
-25 mm force sensor and 17.5 mm connector give a default `tool0 -> tcp` offset
-of `0.1705 m`. Treat this as an initial model value and replace it with pivot
-calibration.
+The deployed connector + sensor + connector stack is represented as one rigid
+`68 mm` adapter. The current pinching-point estimate is `177 mm` from the OP3
+mounting face, giving a default `tool0 -> tcp` offset of `245 mm`. Treat this as
+an initial model value and replace it with pivot calibration.
 
 Validate both models after changing transforms:
 

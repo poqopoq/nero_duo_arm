@@ -9,7 +9,7 @@
     src/agx_arm_description/agx_arm_urdf/nero/urdf/nero_description.urdf
       - base_link, link1..link7, joint1..joint7
   When include_gripper is true, the official AGILINK OmniPicker 3 mesh and
-  URDF are attached to link7 through the six-axis sensor/connector stack.
+  URDF are attached to link7 through one combined rigid adapter link.
 
   Upstream files are left untouched so `git pull upstream` stays conflict-
   free. Mesh paths reference the upstream `agx_arm_description` package

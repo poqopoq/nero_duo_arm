@@ -30,11 +30,10 @@ def _resolve_recover_script() -> Path:
         f'{launch_file}; set NERO_RECOVER_JOINT_LIMITS_SCRIPT to override')
 
 
-# link7 -> OmniPicker 3 pinch point is the same transform the URDF applies
-# through link7 -> tool0 -> tcp_link. The 172.5 mm tool-axis estimate includes
-# the 42.5 mm sensor/connector stack and the official mesh's 130 mm pad midpoint.
-# Replace it with a pivot calibration before using robot TCP data.
-DEFAULT_TCP_OFFSET = '[0.2015, 0.0, -0.0235, -1.5708, 0.0, -1.5708]'
+# The deployed connector + sensor + connector stack is one rigid 68 mm adapter.
+# OP3 mounting face -> two-finger centre is 177 mm, so tool0 -> TCP is 245 mm.
+# link7 -> tool0 adds 31 mm along link7 +X, giving 276 mm in the driver frame.
+DEFAULT_TCP_OFFSET = '[0.276, 0.0, -0.0235, -1.5708, 0.0, -1.5708]'
 RECOVER_SCRIPT = _resolve_recover_script()
 
 

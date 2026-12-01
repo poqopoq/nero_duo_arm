@@ -153,8 +153,9 @@ ros2 launch dual_nero_moveit_config moveit_execution.launch.py \
 当前 MoveIt 使用 `*_op3_joint1` 作为唯一主动关节，范围 `0..0.02 m`。
 模型来自 AGILINK 技术资料页当前的 `OP3_P0_URDF_EC` 包，包含 16 个实体/参考
 link 和 15 个 joint。厂商 URDF 未提供闭环约束的 mimic 参数，因此本项目保留
-12 个被动旋转关节，不伪造联动比例。网格到捏合点的 `0.128 m` 和传感器栈后的
-`0.1705 m` 是初始估计，仍需枢轴标定确认。
+12 个被动旋转关节，不伪造联动比例。当前将连接件、力传感器和连接件合并为
+`68 mm` 刚性件，OP3 安装面到捏合点估计为 `177 mm`，对应 `tool0` 到 TCP
+`0.245 m`，仍需枢轴标定确认。
 
 ## 4. ROS 2 接口
 

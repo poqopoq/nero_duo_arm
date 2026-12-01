@@ -136,10 +136,9 @@
   <passive_joint name="right_op3_joint18" />
   <passive_joint name="right_op3_joint27" />
   <passive_joint name="right_op3_joint28" />
-  <disable_collisions link1="left_link7" link2="left_op3_ft_sensor_link" reason="Adjacent" />
-  <disable_collisions link1="left_tool0" link2="left_op3_ft_sensor_link" reason="Adjacent" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_connector_link" reason="Adjacent" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_base_link" reason="Adjacent" />
+  <disable_collisions link1="left_link7" link2="left_op3_adapter_link" reason="Adjacent" />
+  <disable_collisions link1="left_tool0" link2="left_op3_adapter_link" reason="Adjacent" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_base_link" reason="Adjacent" />
   <disable_collisions link1="left_op3_base_link" link2="left_op3_link1" reason="Adjacent" />
   <disable_collisions link1="left_op3_link1" link2="left_op3_link12" reason="Adjacent" />
   <disable_collisions link1="left_op3_link12" link2="left_op3_link13" reason="Adjacent" />
@@ -155,37 +154,21 @@
   <disable_collisions link1="left_op3_link17" link2="left_op3_link18" reason="Adjacent" />
   <disable_collisions link1="left_op3_base_link" link2="left_op3_link27" reason="Adjacent" />
   <disable_collisions link1="left_op3_link27" link2="left_op3_link28" reason="Adjacent" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_base_link" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link1" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link12" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link13" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link22" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link23" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link14" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link15" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link16" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link24" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link25" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link26" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link17" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link18" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link27" reason="Never" />
-  <disable_collisions link1="left_op3_ft_sensor_link" link2="left_op3_link28" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link1" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link12" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link13" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link22" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link23" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link14" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link15" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link16" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link24" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link25" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link26" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link17" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link18" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link27" reason="Never" />
-  <disable_collisions link1="left_op3_connector_link" link2="left_op3_link28" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link1" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link12" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link13" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link22" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link23" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link14" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link15" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link16" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link24" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link25" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link26" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link17" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link18" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link27" reason="Never" />
+  <disable_collisions link1="left_op3_adapter_link" link2="left_op3_link28" reason="Never" />
   <disable_collisions link1="left_op3_base_link" link2="left_op3_link12" reason="Never" />
   <disable_collisions link1="left_op3_base_link" link2="left_op3_link13" reason="Never" />
   <disable_collisions link1="left_op3_base_link" link2="left_op3_link22" reason="Never" />
@@ -292,10 +275,9 @@
   <disable_collisions link1="left_op3_link18" link2="left_op3_link27" reason="Never" />
   <disable_collisions link1="left_op3_link18" link2="left_op3_link28" reason="Never" />
   <disable_collisions link1="left_tool0" link2="left_op3_base_link" reason="Never" />
-  <disable_collisions link1="right_link7" link2="right_op3_ft_sensor_link" reason="Adjacent" />
-  <disable_collisions link1="right_tool0" link2="right_op3_ft_sensor_link" reason="Adjacent" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_connector_link" reason="Adjacent" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_base_link" reason="Adjacent" />
+  <disable_collisions link1="right_link7" link2="right_op3_adapter_link" reason="Adjacent" />
+  <disable_collisions link1="right_tool0" link2="right_op3_adapter_link" reason="Adjacent" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_base_link" reason="Adjacent" />
   <disable_collisions link1="right_op3_base_link" link2="right_op3_link1" reason="Adjacent" />
   <disable_collisions link1="right_op3_link1" link2="right_op3_link12" reason="Adjacent" />
   <disable_collisions link1="right_op3_link12" link2="right_op3_link13" reason="Adjacent" />
@@ -311,37 +293,21 @@
   <disable_collisions link1="right_op3_link17" link2="right_op3_link18" reason="Adjacent" />
   <disable_collisions link1="right_op3_base_link" link2="right_op3_link27" reason="Adjacent" />
   <disable_collisions link1="right_op3_link27" link2="right_op3_link28" reason="Adjacent" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_base_link" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link1" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link12" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link13" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link22" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link23" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link14" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link15" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link16" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link24" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link25" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link26" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link17" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link18" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link27" reason="Never" />
-  <disable_collisions link1="right_op3_ft_sensor_link" link2="right_op3_link28" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link1" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link12" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link13" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link22" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link23" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link14" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link15" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link16" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link24" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link25" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link26" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link17" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link18" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link27" reason="Never" />
-  <disable_collisions link1="right_op3_connector_link" link2="right_op3_link28" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link1" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link12" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link13" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link22" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link23" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link14" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link15" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link16" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link24" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link25" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link26" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link17" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link18" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link27" reason="Never" />
+  <disable_collisions link1="right_op3_adapter_link" link2="right_op3_link28" reason="Never" />
   <disable_collisions link1="right_op3_base_link" link2="right_op3_link12" reason="Never" />
   <disable_collisions link1="right_op3_base_link" link2="right_op3_link13" reason="Never" />
   <disable_collisions link1="right_op3_base_link" link2="right_op3_link22" reason="Never" />
