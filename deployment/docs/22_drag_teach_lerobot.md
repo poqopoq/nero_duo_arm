@@ -250,16 +250,35 @@ STEPS=20000 SAVE_FREQ=2000 BATCH_SIZE=8 \
 
 ## 11. 部署
 
-以 `deployment/config/server_nero_joint16.yaml` 为模板修改 checkpoint 路径。控制机：
+固定使用 LeRobot remote-inference 的两段式部署。日常换 checkpoint 时只需要修改：
 
-```bash
-ros2 launch dual_nero_vla_bridge bimanual_vla_bridge.launch.py \
-  action_schema:=joint16 execution_mode:=stream allow_real_motion:=true \
-  gripper_enabled:=true allow_gripper_motion:=true \
-  left_gripper_present:=false left_gripper_hold_width_m:=0.09
+```text
+deployment/config/server_nero_drag_joint16_rtc.yaml
 ```
 
-首次真机必须依次经过 `dry_run`、`ik_dry_run`、低速 `stream`。
+通常只改 `model.repo_or_path`；GPU、deployment 名、RTC 模式、执行频率、
+16D 状态/动作和相机 schema 都在同一份 YAML 中。启动脚本会自动处理训练
+checkpoint 把内部 32D 填充状态误写进 `config.json` 的兼容问题，不会修改源
+checkpoint。
+
+GPU 主机启动 policy server：
+
+```bash
+cd /home/zhiyuan/nero_duo_arm
+./deployment/scripts/joint16_start_server.sh
+```
+
+看到 `Policy server ready: deployment=nero-drag-joint16-rtc` 后，在机器人控制机
+建立 7447 SSH 隧道，并启动固定的 rollout 入口：
+
+```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/joint16_run_nero_drag_rollout.sh
+```
+
+rollout 入口从同一份 server YAML 读取 deployment 名和 RTC 模式；当前任务指令固定为
+`pick up the bottle and place it in the white box`。首次真机仍必须依次经过
+`dry_run`、`ik_dry_run`、低速 `stream`。
 
 ## 12. 常见故障
 

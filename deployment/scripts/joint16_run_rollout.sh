@@ -7,6 +7,7 @@ socket="/tmp/nero_bimanual_vla_bridge.sock"
 task="${JOINT16_TASK:-Use the right arm to put apple into white box.}"
 home_position_file="${repo_root}/deployment/config/joint16_home.yaml"
 inference_mode="${JOINT16_INFERENCE_MODE:-rtc_guided}"
+deployment="${JOINT16_DEPLOYMENT:-nero-bimanual-joint16}"
 refill_seconds="${JOINT16_REFILL_SEC:-0.8}"
 
 if ! awk -v value="${refill_seconds}" 'BEGIN { exit !(value + 0 > 0) }'; then
@@ -15,14 +16,14 @@ if ! awk -v value="${refill_seconds}" 'BEGIN { exit !(value + 0 > 0) }'; then
 fi
 
 case "${inference_mode}" in
-  rtc_guided)
+  rtc_guided|rtc_trained)
     chunk_merge="append"
     ;;
   chunk)
     chunk_merge="aligned"
     ;;
   *)
-    echo "JOINT16_INFERENCE_MODE 必须是 rtc_guided 或 chunk，当前: ${inference_mode}" >&2
+    echo "JOINT16_INFERENCE_MODE 必须是 rtc_guided、rtc_trained 或 chunk，当前: ${inference_mode}" >&2
     exit 2
     ;;
 esac
@@ -48,7 +49,7 @@ exec env -u PYTHONPATH -u AMENT_PREFIX_PATH -u CMAKE_PREFIX_PATH \
   "${lerobot_python}" -m lerobot.scripts.lerobot_rollout \
   --inference.type=remote \
   --inference.endpoint=tcp/127.0.0.1:7447 \
-  --inference.deployment=nero-bimanual-joint16 \
+  --inference.deployment="${deployment}" \
   --inference.mode="${inference_mode}" \
   --inference.chunk_merge="${chunk_merge}" \
   --inference.refill_seconds="${refill_seconds}" \
