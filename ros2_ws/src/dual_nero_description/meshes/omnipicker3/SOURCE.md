@@ -10,10 +10,11 @@ Source: AGILINK OmniPicker 3 technical documents, downloaded 2026-11-25.
   https://cn.agilink-ai.com/uploads/upload/files/20261020/f410686c9f05a0ab9a9b3801787af90a.zip
 
 The archive package is named `OP3_P0_URDF_EC`, version 1.0.0. Its
-`package.xml` declares BSD. The unmodified vendor URDF is retained as
-`urdf/OP3_P0_URDF_EC.vendor.urdf`; the project macro only prefixes names,
-rewrites package mesh paths, and converts the exported slider limit from
-`0..20` to SI metres (`0..0.02`).
+`package.xml` declares BSD. The canonical project model is
+`urdf/omnipicker3_gripper_macro.xacro`; it prefixes names, rewrites package
+mesh paths, and converts the exported slider limit from `0..20` to SI
+metres (`0..0.02`). The raw vendor URDF is not installed because its package
+paths and slider units do not match this deployment.
 
 The official `meshes/base_link_component_STL/*.STL` files use millimetres and
 retain the vendor `scale="0.001 0.001 0.001"`. Top-level `link*.STL` files are

@@ -9,6 +9,7 @@
 - [相机接入与标定](docs/02_sensors_and_calibration.md) — 三路 RealSense、外参标定
 - [MoveIt 与标准支撑位](docs/03_moveit_and_park.md) — 规划、轨迹桥、Park/复位
 - [UMI 数据到 LeRobot](docs/04_umi_lerobot.md) — zarr/HDF5 转换、训练数据
+- [拖动示教到 LeRobot](docs/22_drag_teach_lerobot.md) — freedrive、直接录制、增广和训练
 - [VLA 链路](docs/05_vla_pipeline.md) — 单臂/双臂 bridge、policy server、client
 - [Web 控制台](docs/11_stage8_webapp.md) — 启动、安全顺序、相机
 - [使用手册与命令速查](docs/12_usage_and_commands.md) — 日常命令入口

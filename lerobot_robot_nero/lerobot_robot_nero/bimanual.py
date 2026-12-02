@@ -104,6 +104,14 @@ class NeroBimanual(Robot):
             config.right_wrist_camera_key: (
                 config.right_wrist_image_height, config.right_wrist_image_width),
         }
+        self._zero_camera_keys = {
+            key.strip() for key in config.zero_camera_keys.split(',') if key.strip()
+        }
+
+    @property
+    def cameras(self) -> dict[str, tuple[int, int, int]]:
+        """Camera metadata used by LeRobot's record image-writer setup."""
+        return {key: (*shape, 3) for key, shape in self._camera_sizes.items()}
 
     @property
     def observation_features(self) -> dict:
@@ -219,6 +227,8 @@ class NeroBimanual(Robot):
         missing = set(self._camera_sizes) - set(decoded)
         if missing:
             raise RuntimeError(f'bridge observation is missing images: {sorted(missing)}')
+        for key in self._zero_camera_keys:
+            decoded[key] = np.zeros_like(decoded[key], dtype=np.uint8)
         observation.update(decoded)
         return observation
 

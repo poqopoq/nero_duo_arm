@@ -58,3 +58,27 @@ The matching ROS node is launched with
 `ros2 launch dual_nero_vla_bridge bimanual_vla_bridge.launch.py`. See
 `deployment/docs/05_vla_pipeline.md` for the full gate sequence.
 
+## Drag teaching recording
+
+`nero_drag_teach` exposes the current joint16 bridge state as a passive
+teleoperation action. It is intended for NERO freedrive data capture through
+the stock `lerobot-record` loop:
+
+```bash
+lerobot-record \
+  --robot.type=nero_bimanual_ros \
+  --robot.action_schema=joint16 \
+  --robot.bridge_socket=/tmp/nero_bimanual_vla_bridge.sock \
+  --teleop.type=nero_drag_teach \
+  --teleop.bridge_socket=/tmp/nero_bimanual_vla_bridge.sock \
+  --dataset.repo_id=local/nero_drag_pick \
+  --dataset.root=/home/work/datasets/lerobot/nero_drag_pick \
+  --dataset.fps=30 \
+  --dataset.single_task="pick up the block"
+```
+
+The bridge must run `action_schema=joint16` with `execution_mode=dry_run`.
+The teleoperator rejects live-motion bridges so the record loop cannot move
+the arms while the human is dragging them. See
+`deployment/docs/22_drag_teach_lerobot.md` for the full safety and validation
+sequence.

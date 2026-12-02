@@ -131,6 +131,8 @@ class NeroBimanualPluginTest(unittest.TestCase):
             tuple(robot.observation_features),
             (*state_names('rot6d20'), 'side', 'left_wrist', 'right_wrist'),
         )
+        self.assertEqual(len(robot.cameras), 3)
+        self.assertEqual(robot.cameras['side'], (48, 64, 3))
         self.assertEqual(robot.observation_features['side'], (48, 64, 3))
         self.assertEqual(robot.robot_type, 'bi_rdt_gripper')
 

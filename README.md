@@ -74,6 +74,7 @@ deployment/docs/04_umi_lerobot.md
 deployment/docs/05_vla_pipeline.md
 deployment/docs/11_stage8_webapp.md
 deployment/docs/12_usage_and_commands.md
+deployment/docs/22_drag_teach_lerobot.md
 deployment/docs/17_omnipicker3_canfd.md
 deployment/docs/17_gripper_can_diagnostics.md
 deployment/docs/18_gripper_ft_sensor.md

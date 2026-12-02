@@ -472,6 +472,15 @@ Depth 默认关闭；需要时加 `enable_scene_depth:=true` 或
 `enable_wrist_depth:=true`，并单独复测帧率。安装、USB 和标定命令见
 `02_sensors_and_calibration.md`。
 
+内置自动曝光默认开启。D405 的曝光/增益上限和可选 ROI、D435 的工频与
+`auto_exposure_priority` 参数见 `02_sensors_and_calibration.md` 第 3.1 节。
+调 AE 时用压缩流统计亮度：
+
+```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/camera_ae_stats.py --duration 10
+```
+
 标定前一键确认设备，再按 `02` 的步骤采集和求解：
 
 标定板为 `12×9`、方格 `15 mm`。先确认 `12×9` 指方格数还是 OpenCV 内角点：
@@ -678,6 +687,7 @@ sg dialout -c '/usr/bin/python3 \
 ## 10. UMI 与 VLA
 
 - UMI 转换、回读、上传和训练：`04_umi_lerobot.md`
+- 拖动示教、直接录 LeRobot、增广和训练：`22_drag_teach_lerobot.md`
 - 单臂/双臂 VLA bridge、policy server、robot client：`05_vla_pipeline.md`
 - OmniPicker 3 协议、CAN FD 配置、只读启动和验收：`17_omnipicker3_canfd.md`
 - 夹爪六维力传感器与 ROS 2 接口：`18_gripper_ft_sensor.md`

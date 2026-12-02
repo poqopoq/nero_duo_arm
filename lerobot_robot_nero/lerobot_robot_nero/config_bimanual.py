@@ -41,6 +41,10 @@ class NeroBimanualConfig(RobotConfig):
     right_wrist_image_width: int = 640
     right_wrist_image_height: int = 480
 
+    # Comma-separated camera keys to replace with a zero image before policy
+    # inference. The SIMPLE bottle baseline trains with a masked left wrist.
+    zero_camera_keys: str = ''
+
     request_timeout_s: float = 2.0
     stop_on_disconnect: bool = True
     # Optional YAML file containing the checkpoint's native reset/home pose.
@@ -63,6 +67,12 @@ class NeroBimanualConfig(RobotConfig):
             raise ValueError('camera keys must not be empty')
         if len(set(camera_keys)) != len(camera_keys):
             raise ValueError('camera keys must be unique')
+        zero_keys = {
+            key.strip() for key in self.zero_camera_keys.split(',') if key.strip()
+        }
+        unknown = zero_keys - set(camera_keys)
+        if unknown:
+            raise ValueError(f'zero_camera_keys contains unknown cameras: {sorted(unknown)}')
         if min(
             self.scene_image_width,
             self.scene_image_height,

@@ -89,6 +89,70 @@ ros2 launch dual_nero_cameras all_cameras.launch.py enable_scene_depth:=true
 ros2 launch dual_nero_cameras all_cameras.launch.py enable_wrist_depth:=true
 ```
 
+### 3.1 内置自动曝光
+
+三路相机默认开启 RealSense 内置 AE。D435 使用独立 RGB 传感器；D405 的彩色和
+深度共用 Stereo Module，因此腕部 AE 参数会同时影响彩色亮度和深度质量。
+
+推荐先使用以下配置：
+
+```bash
+ros2 launch dual_nero_cameras all_cameras.launch.py \
+  enable_wrist_depth:=true \
+  scene_auto_exposure:=true \
+  scene_auto_exposure_priority:=false \
+  scene_power_line_frequency:=1 \
+  wrist_auto_exposure:=true \
+  wrist_auto_exposure_limit_toggle:=true \
+  wrist_auto_exposure_limit:=10000 \
+  wrist_auto_gain_limit_toggle:=true \
+  wrist_auto_gain_limit:=32 \
+  wrist_power_line_frequency:=1
+```
+
+- `scene_auto_exposure_priority:=false` 保持 D435 固定帧率，避免 AE 动态改变 FPS。
+- `*_power_line_frequency:=1` 对应 50 Hz 灯光；`0` 关闭，`2` 为 60 Hz，`3` 为自动。
+- D405 的 `wrist_auto_exposure_limit` 单位是微秒，`10000` 即最大 10 ms。
+- D405 的 `wrist_auto_gain_limit` 建议先保持 `32`；暗光下再逐级提高，避免噪声。
+- 如果曝光/增益上限在运行时修改，需要重新启动相机流才会可靠生效。
+- 如果 D435 反复出现 `The device has been disconnected`、`Device or resource
+  busy` 或 `Permission denied`，先更换 USB 3.x 线/直连口并复查供电；此时
+  AE 统计和画面结果都不可信。
+
+当前驱动/固件下，D435 的 `rgb_camera.auto_exposure_roi` 会返回
+`Invalid Value`；D405 的 `depth_module.auto_exposure_roi` 在三路并发时也会触发
+`xioctl` 错误。因此 ROI 不进入稳定启动配置。需要目标区域测光时，改用手动曝光
+或后续软件 AE。D435 的 RGB AE 上限也不在当前 `rgb_camera.*` 参数中；若 D435
+仍过曝，应改用固定曝光或软件 AE。
+
+检查参数是否被驱动接受：
+
+```bash
+ros2 param get /camera_scene rgb_camera.enable_auto_exposure --no-daemon
+ros2 param get /camera_scene rgb_camera.auto_exposure_priority --no-daemon
+ros2 param get /camera_left_wrist depth_module.enable_auto_exposure --no-daemon
+ros2 param get /camera_left_wrist depth_module.auto_exposure_limit --no-daemon
+ros2 param get /camera_left_wrist depth_module.auto_gain_limit --no-daemon
+```
+
+D405 开启 AE 时，`depth_module.exposure` 可能仍显示手动模式的默认值；以
+`color/metadata` 或 `depth/metadata` 中的 `actual_exposure` 为准。本机已验证
+`auto_exposure_limit=10000` 时 metadata 中的实际曝光约为 `9947 us`。
+
+用压缩流统计亮度、分位数和裁剪比例：
+
+```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/camera_ae_stats.py --duration 10
+```
+
+正常画面建议主体 `p50` 大致在 `80–160`，`p95` 不超过约 `240`，
+高光裁剪比例尽量低于 `1%–2%`。统计只用于评估，不会修改相机参数。
+
+如果打开 D405 深度后出现空洞、噪声或彩色变暗，优先放宽
+`wrist_auto_exposure_limit` 到 `16000`，或关闭
+`wrist_auto_exposure_limit_toggle` 后重新启动相机。
+
 USB 要求：
 
 - 优先使用 USB 3.x 直连，避免 USB2 Hub 或充电线。

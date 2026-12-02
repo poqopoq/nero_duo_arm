@@ -383,10 +383,110 @@ class SocketCanTransport:
             sock.close()
 
 
+class Rs485OmniPickerTransport:
+    """Official AGILINK SDK transport for an OP3 connected over RS485.
+
+    The SDK speaks integer motor positions ``0..4095`` (0 closed, 4095 open).
+    The ROS node keeps its existing ``0`` open / ``position_max`` closed
+    contract, so this adapter translates in both directions.
+    """
+
+    def __init__(
+        self,
+        port: str,
+        serial_baudrate: int = 460_800,
+        device_id: int = 1,
+        position_min: int = POSITION_MIN,
+        position_max: int = POSITION_MAX,
+    ) -> None:
+        self.port = port
+        self.serial_baudrate = int(serial_baudrate)
+        self.device_id = int(device_id)
+        self.position_min = int(position_min)
+        self.position_max = int(position_max)
+        self._picker = None
+
+    def open(self) -> None:
+        if self.serial_baudrate != 460_800:
+            raise CanTransportError(
+                'OmniPicker3 RS485 requires serial_baudrate=460800')
+        try:
+            from omnihand import HandType, OmniPicker3
+        except ImportError as exc:
+            raise CanTransportError(
+                'omnihand SDK is unavailable; install the AGILINK CPython 3.10 '
+                'wheel for /usr/bin/python3') from exc
+        try:
+            picker = OmniPicker3.create_hand_by_rs485(
+                hand_type=HandType.UNKNOWN,
+                hand_device_id=self.device_id,
+                serial_port=self.port,
+                baud_rate=self.serial_baudrate,
+            )
+            picker.set_request_interval(5)
+            picker.set_frame_recv_timeout(200)
+            if not picker.init():
+                raise CanTransportError(
+                    f'OmniPicker3 RS485 init failed on {self.port}')
+        except CanTransportError:
+            raise
+        except Exception as exc:  # SDK raises runtime_error/ValueError variants
+            raise CanTransportError(str(exc)) from exc
+        self._picker = picker
+
+    def _require_picker(self):
+        if self._picker is None:
+            raise CanTransportError('OmniPicker3 RS485 transport is not open')
+        return self._picker
+
+    def send(self, frame: CanFrame) -> None:
+        picker = self._require_picker()
+        # Position-query requests are handled by receive(); the SDK performs
+        # one request/response transaction in get_joint_position().
+        if frame.extended or len(frame.data) != 8:
+            return
+        if frame.can_id != self.device_id:
+            return
+        position = position_from_can(
+            int(frame.data[1]), self.position_min, self.position_max)
+        span = self.position_max - self.position_min
+        normalized = (position - self.position_min) / span
+        wire_position = int(round((1.0 - normalized) * 4095.0))
+        try:
+            picker.set_joint_position(1, wire_position)
+        except Exception as exc:  # noqa: BLE001 - normalize SDK exception
+            raise CanTransportError(f'RS485 position command failed: {exc}') from exc
+
+    def receive(self, timeout: float) -> list[CanFrame]:
+        del timeout  # SDK timeout is configured in open().
+        picker = self._require_picker()
+        try:
+            position = picker.get_joint_position(1)
+        except Exception as exc:  # noqa: BLE001 - normalize SDK exception
+            raise CanTransportError(f'RS485 position query failed: {exc}') from exc
+        if position is None:
+            return []
+        position = max(0, min(4095, int(position)))
+        return [CanFrame(
+            channel=0,
+            can_id=POSITION_QUERY_BASE_ID | self.device_id,
+            data=struct.pack('<H', position),
+            extended=True,
+            fd=True,
+            brs=True,
+        )]
+
+    def close(self) -> None:
+        # The official SDK exposes no close() method. Dropping the object
+        # releases its serial handle when the process exits.
+        self._picker = None
+
+
 def make_transport(
         transport: str,
         *,
         port: str = '',
+    device_id: int = 1,
         serial_baudrate: int = 921_600,
         channel: int = 0,
         bitrate: int = DEFAULT_BITRATE,
@@ -411,4 +511,10 @@ def make_transport(
         )
     if normalized == 'socketcan':
         return SocketCanTransport(can_interface, fd=can_fd, brs=brs)
+    if normalized == 'rs485':
+        return Rs485OmniPickerTransport(
+            port=port,
+            serial_baudrate=serial_baudrate,
+            device_id=device_id,
+        )
     raise ValueError(f'unsupported CAN transport {transport!r}')

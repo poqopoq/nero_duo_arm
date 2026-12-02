@@ -30,6 +30,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'right_gripper_command_topic', default_value='/right_gripper/position_cmd'),
         DeclareLaunchArgument('gripper_max_m', default_value='0.09'),
+        DeclareLaunchArgument('left_gripper_present', default_value='true'),
+        DeclareLaunchArgument(
+            'left_gripper_hold_width_m', default_value='0.09'),
         DeclareLaunchArgument(
             'camera_scene_topic', default_value='/camera_scene/color/image_raw'),
         DeclareLaunchArgument(
@@ -98,6 +101,10 @@ def generate_launch_description():
                 'right_gripper_command_topic': LaunchConfiguration(
                     'right_gripper_command_topic'),
                 'gripper_max_m': LaunchConfiguration('gripper_max_m'),
+                'left_gripper_present': LaunchConfiguration(
+                    'left_gripper_present'),
+                'left_gripper_hold_width_m': LaunchConfiguration(
+                    'left_gripper_hold_width_m'),
                 'camera_scene_topic': LaunchConfiguration('camera_scene_topic'),
                 'camera_scene_compressed_topic': LaunchConfiguration(
                     'camera_scene_compressed_topic'),

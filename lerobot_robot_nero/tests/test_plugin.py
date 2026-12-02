@@ -94,6 +94,7 @@ class NeroPluginTest(unittest.TestCase):
         self.assertTrue(all(name.endswith('.pos') for name in robot.action_features))
         self.assertEqual(tuple(robot.observation_features), (*STATE_NAMES, 'camera1'))
         self.assertEqual(robot.observation_features['camera1'], (48, 64, 3))
+        self.assertEqual(robot.cameras, {'camera1': (48, 64, 3)})
 
     def test_closed_loop(self) -> None:
         with MockBridge() as bridge:

@@ -181,6 +181,8 @@ class NeroBimanualVlaBridge(Node):
         self.declare_parameter('workspace_min_xyz', [-2.0, -2.0, -0.2])
         self.declare_parameter('workspace_max_xyz', [2.0, 2.0, 2.0])
         self.declare_parameter('gripper_max_m', 0.09)
+        self.declare_parameter('left_gripper_present', True)
+        self.declare_parameter('left_gripper_hold_width_m', 0.09)
         self.declare_parameter('left_gripper_width_topic', '/left_gripper/width')
         self.declare_parameter('right_gripper_width_topic', '/right_gripper/width')
         self.declare_parameter(
@@ -284,6 +286,19 @@ class NeroBimanualVlaBridge(Node):
                 self.workspace_min, self.workspace_max)):
             raise ValueError('workspace_min_xyz must be strictly below workspace_max_xyz')
         self.gripper_max_m = max(1e-6, float(self.get_parameter('gripper_max_m').value))
+        self.left_gripper_present = bool(
+            self.get_parameter('left_gripper_present').value)
+        self.left_gripper_hold_width_m = max(
+            0.0,
+            min(
+                self.gripper_max_m,
+                float(self.get_parameter('left_gripper_hold_width_m').value),
+            ),
+        )
+        self.gripper_active_sides = tuple(
+            side for side in SIDES
+            if side != 'left' or self.left_gripper_present
+        )
         self.gripper_width_topics = {
             side: str(self.get_parameter(f'{side}_gripper_width_topic').value)
             for side in SIDES
@@ -596,7 +611,7 @@ class NeroBimanualVlaBridge(Node):
         if now is None:
             now = time.monotonic()
         with self._lock:
-            for side in SIDES:
+            for side in self.gripper_active_sides:
                 feedback = self._feedback[side]
                 if feedback['gripper_width_m'] is None:
                     return False
@@ -621,7 +636,7 @@ class NeroBimanualVlaBridge(Node):
     def _gripper_health_snapshot(
         self, now: Optional[float] = None
     ) -> dict[str, Any]:
-        """Return whether both gripper drivers may safely accept VLA commands."""
+        """Return whether every configured gripper may accept VLA commands."""
         if now is None:
             now = time.monotonic()
         with self._lock:
@@ -635,6 +650,19 @@ class NeroBimanualVlaBridge(Node):
         sides: dict[str, dict[str, Any]] = {}
         reasons: list[str] = []
         for side in SIDES:
+            if side == 'left' and not self.left_gripper_present:
+                sides[side] = {
+                    'ready': True,
+                    'reasons': [],
+                    'status_age_sec': None,
+                    'state': 'absent-fixed',
+                    'enabled': False,
+                    'auto_enable_on_command': False,
+                    'estop_latched': False,
+                    'fault_reason': None,
+                    'configured_width_m': self.left_gripper_hold_width_m,
+                }
+                continue
             entry = statuses[side]
             values = entry['values']
             age = now - entry['mono'] if entry['mono'] > 0.0 else None
@@ -687,7 +715,7 @@ class NeroBimanualVlaBridge(Node):
         return (
             'gripper driver is not ready: '
             f"{health['reason'] or 'health unavailable'}. "
-            'Clear the gripper fault, enable both motors, verify width/status '
+            'Clear the gripper fault, enable required motors, verify width/status '
             'feedback, then retry.'
         )
 
@@ -707,7 +735,7 @@ class NeroBimanualVlaBridge(Node):
         now = time.monotonic()
         with self._lock:
             stale = {}
-            for side in SIDES:
+            for side in self.gripper_active_sides:
                 feedback = self._feedback[side]
                 age = (
                     now - feedback['gripper_mono']
@@ -732,11 +760,11 @@ class NeroBimanualVlaBridge(Node):
 
         positions = {}
         span = self.gripper_position_max - self.gripper_position_min
-        for side in SIDES:
+        for side in self.gripper_active_sides:
             normalized = max(0.0, min(1.0, float(applied_poses[side][6])))
             positions[side] = int(round(
                 self.gripper_position_min + (1.0 - normalized) * span))
-        for side in SIDES:
+        for side in self.gripper_active_sides:
             message = Int32()
             message.data = positions[side]
             self._gripper_command_publishers[side].publish(message)
@@ -768,7 +796,7 @@ class NeroBimanualVlaBridge(Node):
         now = time.monotonic()
         with self._lock:
             stale = {}
-            for side in SIDES:
+            for side in self.gripper_active_sides:
                 feedback = self._feedback[side]
                 age = (
                     now - feedback['gripper_mono']
@@ -793,11 +821,11 @@ class NeroBimanualVlaBridge(Node):
 
         positions = {}
         span = self.gripper_position_max - self.gripper_position_min
-        for side in SIDES:
+        for side in self.gripper_active_sides:
             normalized = max(0.0, min(1.0, widths_m[side] / self.gripper_max_m))
             positions[side] = int(round(
                 self.gripper_position_min + (1.0 - normalized) * span))
-        for side in SIDES:
+        for side in self.gripper_active_sides:
             message = Int32()
             message.data = positions[side]
             self._gripper_command_publishers[side].publish(message)
@@ -805,7 +833,7 @@ class NeroBimanualVlaBridge(Node):
             'VLA gripper widths sent: '
             + ', '.join(
                 f'{side}={widths_m[side]:.4f}m/{positions[side]}'
-                for side in SIDES
+                for side in self.gripper_active_sides
             ),
             throttle_duration_sec=1.0,
         )
@@ -910,7 +938,12 @@ class NeroBimanualVlaBridge(Node):
                         f'{side} joint feedback is stale ({joint_age:.3f}s old)')
 
                 gripper = 0.0
-                if feedback['gripper_width_m'] is not None:
+                if side == 'left' and not self.left_gripper_present:
+                    gripper = max(0.0, min(
+                        1.0,
+                        self.left_gripper_hold_width_m / self.gripper_max_m,
+                    ))
+                elif feedback['gripper_width_m'] is not None:
                     if self.action_schema == 'joint16':
                         gripper_age = now - feedback['gripper_mono']
                         if gripper_age > self.observation_timeout:
@@ -922,10 +955,13 @@ class NeroBimanualVlaBridge(Node):
                 elif self.action_schema == 'joint16':
                     return None, f'no {side} gripper width feedback received'
                 grippers[side] = gripper
-                gripper_widths[side] = (
-                    float(feedback['gripper_width_m'])
-                    if feedback['gripper_width_m'] is not None else 0.0
-                )
+                if side == 'left' and not self.left_gripper_present:
+                    gripper_widths[side] = self.left_gripper_hold_width_m
+                else:
+                    gripper_widths[side] = (
+                        float(feedback['gripper_width_m'])
+                        if feedback['gripper_width_m'] is not None else 0.0
+                    )
                 joints_by_side[side] = list(feedback['joints'])
                 if self.action_schema != 'joint16':
                     pose = [
@@ -1087,6 +1123,9 @@ class NeroBimanualVlaBridge(Node):
 
         applied_widths: dict[str, float] = {}
         for offset, side in ((14, 'right'), (15, 'left')):
+            if side == 'left' and not self.left_gripper_present:
+                applied_widths[side] = self.left_gripper_hold_width_m
+                continue
             value = max(0.0, min(self.gripper_max_m, action[offset]))
             delta = value - gripper_widths[side]
             if abs(delta) > self.max_gripper_step:
@@ -1595,6 +1634,8 @@ class NeroBimanualVlaBridge(Node):
                 'gripper_enabled': self.gripper_enabled,
                 'allow_gripper_motion': self.allow_gripper_motion,
                 'gripper_motion_required': self.gripper_motion_required,
+                'left_gripper_present': self.left_gripper_present,
+                'left_gripper_hold_width_m': self.left_gripper_hold_width_m,
                 'gripper_feedback_ready': self._gripper_feedback_ready(),
                 'gripper_health': gripper_health,
                 'gripper_ready': gripper_health['ready'],

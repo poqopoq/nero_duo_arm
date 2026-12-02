@@ -118,8 +118,8 @@ class OmniPickerNode(Node):
 
         gp = self.get_parameter
         self._transport_kind = str(gp('transport').value).strip().lower()
-        if self._transport_kind not in {'zqwl', 'socketcan'}:
-            raise ValueError("transport must be 'zqwl' or 'socketcan'")
+        if self._transport_kind not in {'zqwl', 'socketcan', 'rs485'}:
+            raise ValueError("transport must be 'zqwl', 'socketcan' or 'rs485'")
         self._port = str(gp('port').value)
         self._serial_baudrate = int(gp('serial_baudrate').value)
         self._can_interface = str(gp('can_interface').value)
@@ -171,6 +171,15 @@ class OmniPickerNode(Node):
         self._clear_obstruction_service = str(
             gp('clear_obstruction_service').value)
         self._validate_runtime_configuration()
+        if self._transport_kind == 'rs485':
+            if self._serial_baudrate != 460800:
+                raise ValueError(
+                    'RS485 transport requires serial_baudrate=460800')
+            if self._can_fd or self._brs:
+                self.get_logger().warn(
+                    'RS485 ignores CAN-FD/BRS; disabling both')
+                self._can_fd = False
+                self._brs = False
         if not self._can_fd and self._brs:
             self.get_logger().warn(
                 'brs=true requires CAN-FD; disabling BRS for classic CAN')
@@ -279,9 +288,11 @@ class OmniPickerNode(Node):
             daemon=True)
         self._io_thread.start()
         endpoint = (
-            self._port if self._transport_kind == 'zqwl'
+            self._port if self._transport_kind in {'zqwl', 'rs485'}
             else self._can_interface)
-        mode = 'CAN-FD' if self._can_fd else 'CAN'
+        mode = (
+            'RS485' if self._transport_kind == 'rs485'
+            else ('CAN-FD' if self._can_fd else 'CAN'))
         self.get_logger().info(
             f'{self._side} OmniPicker 3 ready: transport={self._transport_kind}, '
             f'endpoint={endpoint}, mode={mode}, id={self._device_id}, '
@@ -332,6 +343,7 @@ class OmniPickerNode(Node):
             self._transport = make_transport(
                 self._transport_kind,
                 port=self._port,
+                device_id=self._device_id,
                 serial_baudrate=self._serial_baudrate,
                 channel=self._channel,
                 bitrate=self._bitrate,
@@ -346,7 +358,8 @@ class OmniPickerNode(Node):
         except (CanTransportError, OSError, ZqwlError, ValueError) as exc:
             self._transport = None
             self._adapter_error = str(exc)
-            self._set_fault(f'CAN transport unavailable: {exc}')
+            self._set_fault(
+                f'{self._transport_kind} transport unavailable: {exc}')
             self.get_logger().error(
                 f'Cannot initialize OmniPicker 3 {self._transport_kind} '
                 f'transport: {exc}')
@@ -558,7 +571,8 @@ class OmniPickerNode(Node):
             except CanTransportError as exc:
                 if loop_start - self._last_io_error_log > 2.0:
                     self._last_io_error_log = loop_start
-                    self.get_logger().warn(f'CAN-FD receive failed: {exc}')
+                    self.get_logger().warn(
+                        f'{self._transport_kind} receive failed: {exc}')
             with self._state_lock:
                 active = self._motion_active
             if active and not self._feedback_fresh():
@@ -578,7 +592,9 @@ class OmniPickerNode(Node):
             if self._fault_reason is not None:
                 return False, f'gripper fault: {self._fault_reason}'
             if self._transport is None:
-                return False, f'CAN transport unavailable: {self._adapter_error}'
+                return False, (
+                    f'{self._transport_kind} transport unavailable: '
+                    f'{self._adapter_error}')
             if (self._motion_active and self._motion_owner
                     and self._motion_owner != owner):
                 return False, (
@@ -830,7 +846,10 @@ class OmniPickerNode(Node):
                 if self._feedback_monotonic > 0.0 else float('inf'))
             target = self._target_position
             return {
-                'protocol': 'omnipicker3_canfd',
+                'protocol': (
+                    'omnipicker3_rs485'
+                    if self._transport_kind == 'rs485'
+                    else 'omnipicker3_canfd'),
                 'transport': self._transport_kind,
                 'state': self._state,
                 'enabled': str(self._enabled).lower(),
@@ -898,7 +917,8 @@ class OmniPickerNode(Node):
                 'motion_ramp_ms': '200',
                 'torque_limit_supported': 'true',
                 'endpoint': (
-                    self._port if self._transport_kind == 'zqwl'
+                    self._port
+                    if self._transport_kind in {'zqwl', 'rs485'}
                     else self._can_interface),
                 'adapter_error': self._adapter_error or '',
             }

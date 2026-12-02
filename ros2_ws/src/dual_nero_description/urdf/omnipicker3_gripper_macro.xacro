@@ -4,9 +4,9 @@
     AGILINK OmniPicker 3 (OP3_P0_URDF_EC), downloaded from the current
     AGILINK technical-documents page on 2026-11-25.
 
-    The original vendor URDF is preserved as OP3_P0_URDF_EC.vendor.urdf.
-    Names are prefixed for dual-gripper composition and mesh paths are moved
-    into dual_nero_description. joint1 is the only actuated joint. The vendor
+    This macro is the canonical integrated model for the deployment. Names are
+    prefixed for dual-gripper composition and mesh paths are moved into
+    dual_nero_description. joint1 is the only actuated joint. The vendor
     exports its prismatic limit as 0..20; because all mesh dimensions are in
     metres this integration uses the physically equivalent 0..0.02 m.
 

@@ -92,6 +92,7 @@ class FakeBimanualFeedback(Node):
     def __init__(self) -> None:
         super().__init__('fake_bimanual_vla_feedback')
         self.publish_grippers = True
+        self.publish_gripper_sides = {'left', 'right'}
         self.gripper_status_values = {
             side: {
                 'state': 'enabled',
@@ -142,7 +143,7 @@ class FakeBimanualFeedback(Node):
             joints.position = [0.0] * 7
             self.joint_pubs[side].publish(joints)
 
-            if self.publish_grippers:
+            if self.publish_grippers and side in self.publish_gripper_sides:
                 gripper = Float32()
                 gripper.data = 0.09
                 self.gripper_pubs[side].publish(gripper)
@@ -299,6 +300,7 @@ class BimanualMotionPipelineTest(unittest.TestCase):
         watchdog_timeout: float = 5.0,
         stream_feedback_timeout: float = 5.0,
         stream_rate_hz: float = 50.0,
+        left_gripper_present: bool = True,
     ):
         self.tempdir = tempfile.TemporaryDirectory(
             prefix='nero-bimanual-vla-motion-test-')
@@ -328,6 +330,7 @@ class BimanualMotionPipelineTest(unittest.TestCase):
             Parameter('trajectory_result_timeout_sec', value=1.0),
             Parameter('trajectory_duration_sec', value=0.05),
             Parameter('gripper_feedback_timeout_sec', value=2.0),
+            Parameter('left_gripper_present', value=left_gripper_present),
         ])
         self.executor = MultiThreadedExecutor(num_threads=6)
         for node in (
@@ -443,6 +446,36 @@ class BimanualMotionPipelineTest(unittest.TestCase):
             self.stream_sink.commands['left'][0]['position'][1], -0.02)
         self.assertEqual(self.gripper_sink.commands['right'][0], 110)
         self.assertEqual(self.gripper_sink.commands['left'][0], 220)
+
+    def test_joint16_right_only_uses_fixed_left_gripper_state(self) -> None:
+        self._start(
+            'stream',
+            allow_real_motion=True,
+            allow_gripper_motion=True,
+            schema='joint16',
+            stream_rate_hz=20.0,
+            left_gripper_present=False,
+        )
+        self.feedback.publish_gripper_sides.discard('left')
+        time.sleep(0.2)
+        response = self.client.request(
+            'send_action', action=_joint16_action(left_width=0.01))
+        self.assertTrue(response['accepted'])
+        self.assertAlmostEqual(response['action'][15], 0.09, places=6)
+        self.assertEqual(response['gripper_positions'], {'right': 110})
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if self.gripper_sink.commands['right']:
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.gripper_sink.commands['left'], [])
+        self.assertEqual(self.gripper_sink.commands['right'][0], 110)
+
+        snapshot, error = self.bridge._observation_snapshot(
+            require_images=False)
+        self.assertIsNone(error)
+        self.assertIsNotNone(snapshot)
+        self.assertAlmostEqual(snapshot['state'][15], 0.09, places=6)
 
     def test_joint16_rejects_stale_gripper_width(self) -> None:
         self._start(

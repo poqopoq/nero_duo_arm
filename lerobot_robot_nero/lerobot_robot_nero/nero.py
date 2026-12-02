@@ -40,6 +40,17 @@ class Nero(Robot):
         self._camera_key = config.camera_key
 
     @property
+    def cameras(self) -> dict[str, tuple[int, int, int]]:
+        """Camera metadata used by LeRobot's record image-writer setup."""
+        return {
+            self._camera_key: (
+                self.config.image_height,
+                self.config.image_width,
+                3,
+            )
+        }
+
+    @property
     def observation_features(self) -> dict:
         features = {name: float for name in STATE_NAMES}
         features[self._camera_key] = (

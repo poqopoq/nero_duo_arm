@@ -1,5 +1,6 @@
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -13,20 +14,23 @@ RIGHT_PORT = ('/dev/serial/by-id/'
 
 def _gripper_node(
         side, transport, port, can_interface,
-        allow_motion, enable_motor, can_fd, brs,
+        allow_motion, enable_motor, serial_baudrate, can_fd, brs,
         goal_timeout, feedback_timeout, latch_motion_timeout,
         cancel_stops_motion, motion_speed_percent,
         motion_force_percent, motion_acceleration_percent,
         motion_deceleration_percent, position_tolerance,
-        command_max) -> Node:
+        command_max, parallel_gripper_width_mm, condition=None) -> Node:
     return Node(
         package='dual_nero_control',
         executable=f'{side}_gripper_node',
         name=f'{side}_gripper_node',
         output='screen',
+        condition=condition,
         parameters=[{
             'transport': transport,
             'port': port,
+            'serial_baudrate': ParameterValue(
+                serial_baudrate, value_type=int),
             'can_interface': can_interface,
             'allow_motion': ParameterValue(allow_motion, value_type=bool),
             'enable_motor_on_start': ParameterValue(
@@ -36,7 +40,10 @@ def _gripper_node(
             'joint_name': f'{side}_op3_joint1',
             'bitrate': 1_000_000,
             'data_bitrate': 5_000_000,
-            'parallel_gripper_width_mm': 120.0,
+            'parallel_gripper_width_mm': ParameterValue(
+                parallel_gripper_width_mm, value_type=float),
+            'opening_max_mm': ParameterValue(
+                parallel_gripper_width_mm, value_type=float),
             'feedback_rate': 20.0,
             'position_tolerance': ParameterValue(
                 position_tolerance, value_type=int),
@@ -68,6 +75,8 @@ def _gripper_node(
 
 
 def generate_launch_description():
+    left_enabled = LaunchConfiguration('left_enabled')
+    right_enabled = LaunchConfiguration('right_enabled')
     left_transport = LaunchConfiguration('left_transport')
     right_transport = LaunchConfiguration('right_transport')
     left_port = LaunchConfiguration('left_port')
@@ -76,6 +85,7 @@ def generate_launch_description():
     right_can_interface = LaunchConfiguration('right_can_interface')
     allow_motion = LaunchConfiguration('allow_motion')
     enable_motor = LaunchConfiguration('enable_motor')
+    serial_baudrate = LaunchConfiguration('serial_baudrate')
     can_fd = LaunchConfiguration('can_fd')
     brs = LaunchConfiguration('brs')
     goal_timeout = LaunchConfiguration('goal_timeout_sec')
@@ -90,14 +100,22 @@ def generate_launch_description():
         'motion_deceleration_percent')
     position_tolerance = LaunchConfiguration('position_tolerance')
     command_max = LaunchConfiguration('command_max')
+    parallel_gripper_width_mm = LaunchConfiguration(
+        'parallel_gripper_width_mm')
 
     return LaunchDescription([
         DeclareLaunchArgument(
+            'left_enabled', default_value='true',
+            description='Launch the left OmniPicker 3 driver'),
+        DeclareLaunchArgument(
+            'right_enabled', default_value='true',
+            description='Launch the right OmniPicker 3 driver'),
+        DeclareLaunchArgument(
             'left_transport', default_value='zqwl',
-            description='Left backend: zqwl or socketcan'),
+            description='Left backend: zqwl, socketcan or rs485'),
         DeclareLaunchArgument(
             'right_transport', default_value='zqwl',
-            description='Right backend: zqwl or socketcan'),
+            description='Right backend: zqwl, socketcan or rs485'),
         DeclareLaunchArgument(
             'left_port', default_value=LEFT_PORT,
             description='ZQWL CAN-FD adapter serial device for the left gripper'),
@@ -116,6 +134,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'enable_motor', default_value='false',
             description='Mark both OP3 command streams enabled at startup'),
+        DeclareLaunchArgument(
+            'serial_baudrate', default_value='921600',
+            description='USB serial baud rate; use 460800 for RS485'),
         DeclareLaunchArgument(
             'can_fd', default_value='true',
             description='Use CAN-FD frames'),
@@ -142,18 +163,25 @@ def generate_launch_description():
             'position_tolerance', default_value='8'),
         DeclareLaunchArgument(
             'command_max', default_value='1000'),
+        DeclareLaunchArgument(
+            'parallel_gripper_width_mm', default_value='120.0',
+            description='Physical opening represented by /width'),
         _gripper_node(
             'left', left_transport, left_port, left_can_interface,
-            allow_motion, enable_motor, can_fd, brs, goal_timeout,
+            allow_motion, enable_motor, serial_baudrate, can_fd, brs, goal_timeout,
             feedback_timeout, latch_motion_timeout, cancel_stops_motion,
             motion_speed_percent, motion_force_percent,
             motion_acceleration_percent, motion_deceleration_percent,
-            position_tolerance, command_max),
+            position_tolerance, command_max,
+            parallel_gripper_width_mm,
+            condition=IfCondition(left_enabled)),
         _gripper_node(
             'right', right_transport, right_port, right_can_interface,
-            allow_motion, enable_motor, can_fd, brs, goal_timeout,
+            allow_motion, enable_motor, serial_baudrate, can_fd, brs, goal_timeout,
             feedback_timeout, latch_motion_timeout, cancel_stops_motion,
             motion_speed_percent, motion_force_percent,
             motion_acceleration_percent, motion_deceleration_percent,
-            position_tolerance, command_max),
+            position_tolerance, command_max,
+            parallel_gripper_width_mm,
+            condition=IfCondition(right_enabled)),
     ])
