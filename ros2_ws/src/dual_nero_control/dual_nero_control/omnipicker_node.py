@@ -834,7 +834,10 @@ class OmniPickerNode(Node):
         position_message.data = int(position)
         self._position_pub.publish(position_message)
         width_message = Float32()
-        width_message.data = float(width)
+        # The diagnostic field remains millimetres, but the shared gripper
+        # width topic is part of the metre-based robot contract consumed by
+        # the VLA bridge and WebApp.
+        width_message.data = float(width) / 1000.0
         self._width_pub.publish(width_message)
 
     def _status_values(self) -> dict[str, str]:

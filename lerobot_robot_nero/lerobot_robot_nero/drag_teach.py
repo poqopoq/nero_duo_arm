@@ -76,9 +76,11 @@ class DragTeach(Teleoperator):
                 'record-loop actions cannot move the real robot')
         if status.get('state_ready') is False:
             self._client.close()
+            detail = status.get('state_error') or 'unknown state error'
             raise ConnectionError(
-                'bridge has no fresh joint/gripper state; verify drivers, '
-                'feedback topics, and gripper width topics before recording')
+                'bridge has no fresh joint/gripper state: '
+                f'{detail}. Verify drivers, feedback topics, and gripper '
+                'width topics before recording')
         self._connected = True
 
     @check_if_not_connected

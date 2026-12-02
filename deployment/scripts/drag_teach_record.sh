@@ -75,7 +75,12 @@ if status.get('schema') != 'joint16':
 if not status.get('dry_run'):
     raise SystemExit('bridge must run with execution_mode=dry_run for drag teaching')
 if status.get('state_ready') is False:
-    raise SystemExit('bridge state is not ready; verify joint and gripper feedback')
+    detail = status.get('state_error') or 'unknown state error'
+    raise SystemExit(
+        f'bridge state is not ready: {detail}\n'
+        'If only the right gripper is installed, restart the bridge with '
+        'left_gripper_present:=false and verify /right_gripper/width. '
+        'RS485 hardware must use transport=rs485 and serial_baudrate=460800.')
 print(
     "bridge ok: schema=joint16 dry_run=true "
     f"state_ready={status.get('state_ready')}"

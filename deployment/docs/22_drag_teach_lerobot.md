@@ -1,40 +1,29 @@
 # NERO 拖动示教到 LeRobot 与训练
 
-本文使用 NERO 原生 freedrive 和 `joint16` 契约，通过 LeRobot 现成的
-`lerobot-record` 直接生成 LeRobot v3 数据集。
+使用 NERO freedrive 采集右臂关节、右夹爪和三路相机，直接生成 LeRobot v3 数据，
+再完成裁剪、上传和 SmolVLA 训练。
 
 ```text
-freedrive 人工拖动
-  -> bimanual_vla_bridge (joint16, dry_run)
-  -> nero_drag_teach teleoperator
-  -> lerobot-record
-  -> LeRobot v3 dataset
-  -> 训练时图像增广
-  -> SmolVLA / ACT
+NERO freedrive -> bimanual_vla_bridge(joint16,dry_run) -> nero_drag_teach
+-> lerobot-record -> LeRobot v3 -> trim/validate -> upload/train
 ```
 
-> 安全前提：机械臂工作区内无人，软件急停可用，现场有人监护。拖动期间禁止
-> MoveIt、轨迹桥或其他节点向机械臂发送运动命令。
+> 安全：工作区清空、有人监护、软件急停可用。拖动期间禁止 MoveIt、轨迹桥或其他
+> 节点向机械臂发送运动命令。
 
 ## 1. 数据契约
 
 ```text
 observation.state[16] =
-  right_nero_joint_1..7,
-  left_nero_joint_1..7,
-  right_gripper_width,
-  left_gripper_width
-
-action[16] = 拖动示教的目标状态
+  right_j1..j7, left_j1..j7, right_gripper_width, left_gripper_width
+action[16] = 下一帧拖动目标
 ```
 
-- 关节单位 `rad`；
-- 夹爪宽度单位 `m`；
-- 默认 `30 FPS`；
-- 图像键为 `observation.images.side`、`left_wrist`、`right_wrist`；
-- 只连接右夹爪时，左夹爪通道固定为配置的 `left_gripper_hold_width_m`。
+关节为 `rad`，夹爪为 `m`，默认 `30 FPS`。图像键为
+`observation.images.side/left_wrist/right_wrist`。当前只有右夹爪，左夹爪固定
+`0.09 m`。
 
-## 2. 安装插件
+## 2. 安装与编译
 
 ```bash
 cd /home/work/nero_duo_arm
@@ -43,179 +32,244 @@ env -u PYTHONPATH -u AMENT_PREFIX_PATH -u CMAKE_PREFIX_PATH -u LD_LIBRARY_PATH \
     /home/work/miniforge3/envs/lerobot/bin/python -m pip install -e \
     /home/work/nero_duo_arm/lerobot_robot_nero --no-deps \
     --config-settings editable_mode=compat
-```
 
-确认录制定制 teleoperator 已被发现：
-
-```bash
-/home/work/miniforge3/envs/lerobot/bin/lerobot-record --help \
-  | grep nero_drag_teach
-```
-
-## 3. 启动驱动、相机和夹爪反馈
-
-```bash
-cd /home/work/nero_duo_arm/ros2_ws
+cd ros2_ws
 source /opt/ros/humble/setup.bash
-source install/setup.bash
+colcon build --symlink-install --packages-select dual_nero_control
 ```
 
-驱动：
+确认插件：
 
 ```bash
-ros2 launch dual_nero_control dual_nero_drivers.launch.py \
-  can_left:=can_left can_right:=can_right \
-  speed_percent:=5 auto_enable:=true \
-  tcp_offset:='[0.276, 0.0, -0.0235, -1.5708, 0.0, -1.5708]'
+/home/work/miniforge3/envs/lerobot/bin/lerobot-record --help | grep nero_drag_teach
 ```
 
-相机：
+## 3. 一键启动
 
-```bash
-ros2 launch dual_nero_cameras all_cameras.launch.py
-```
-
-夹爪只读反馈：
-
-```bash
-ros2 launch dual_nero_control dual_grippers.launch.py \
-  allow_motion:=false enable_motor:=false
-```
-
-只有右夹爪时，使用右侧夹爪 launch，并在下面的 bridge 中设置
-`left_gripper_present:=false left_gripper_hold_width_m:=0.09`。
-
-## 4. 启动只读 bridge
-
-```bash
-ros2 launch dual_nero_vla_bridge bimanual_vla_bridge.launch.py \
-  action_schema:=joint16 \
-  execution_mode:=dry_run \
-  allow_real_motion:=false \
-  gripper_enabled:=false \
-  allow_gripper_motion:=false \
-  left_gripper_present:=true \
-  left_gripper_hold_width_m:=0.09
-```
-
-录制期间 bridge 必须是 `dry_run`。`nero_drag_teach` 会在连接时拒绝非
-`dry_run` bridge，防止 `lerobot-record` 的 `send_action` 驱动真机。
-
-## 5. 进入 freedrive
-
-要求 NERO 固件 v1.12 及以上。左右分别执行：
-
-```bash
-ros2 service call /left/control_enable std_srvs/srv/SetBool "{data: false}"
-ros2 service call /left/enable_agx_arm std_srvs/srv/SetBool "{data: true}"
-ros2 service call /left/set_freedrive std_srvs/srv/SetBool "{data: true}"
-
-ros2 service call /right/control_enable std_srvs/srv/SetBool "{data: false}"
-ros2 service call /right/enable_agx_arm std_srvs/srv/SetBool "{data: true}"
-ros2 service call /right/set_freedrive std_srvs/srv/SetBool "{data: true}"
-```
-
-确认：
-
-```bash
-ros2 topic echo --once /left/feedback/freedrive_active
-ros2 topic echo --once /right/feedback/freedrive_active
-```
-
-## 6. 一键录制
+抓取采集使用方案 A：夹爪允许命令，启动时不使能，第一次开合命令时自动使能。
 
 ```bash
 cd /home/work/nero_duo_arm
 
-DATASET_REPO_ID=local/nero_drag_pick \
-EPISODES=50 \
-EPISODE_TIME_S=15 \
-RESET_TIME_S=8 \
+DRAG_TEACH_AUTO_ENABLE=false \
+DRAG_TEACH_GRIPPER_ALLOW_MOTION=true \
+DRAG_TEACH_GRIPPER_ENABLE_MOTOR=false \
+DRAG_TEACH_GRIPPER_SPEED_PERCENT=20 \
+DRAG_TEACH_GRIPPER_FORCE_PERCENT=30 \
+DRAG_TEACH_GRIPPER_ACCELERATION_PERCENT=50 \
+DRAG_TEACH_GRIPPER_DECELERATION_PERCENT=50 \
+./deployment/scripts/drag_teach_start_local.sh
+```
+
+脚本会清理旧进程，恢复 teaching/leader 模式，启动双臂驱动、三路相机、右侧 RS485
+夹爪和 `joint16 + dry_run` bridge，并预检相机、夹爪和 bridge。
+
+```bash
+tmux attach -t drag_teach  # 0=drivers 1=cameras 2=gripper 3=bridge
+```
+
+正常状态：
+
+```text
+state_ready: True
+state_error: None
+schema: joint16
+dry_run: True
+left_gripper_present: False
+```
+
+## 4. 进入 freedrive
+
+右臂：
+
+```bash
+ros2 service call /right/control_enable std_srvs/srv/SetBool "{data: false}"
+ros2 service call /right/enable_agx_arm std_srvs/srv/SetBool "{data: true}"
+ros2 service call /right/set_freedrive std_srvs/srv/SetBool "{data: true}"
+ros2 topic echo --once /right/feedback/freedrive_active  # data: true
+```
+
+左臂参与拖动时对 `/left` 执行同样命令；只采右臂时左侧保持静止但驱动必须在线。
+
+## 5. 双人采集
+
+第一人拖动右臂，第二人控制夹爪：
+
+```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/drag_teach_gripper.sh open
+./deployment/scripts/drag_teach_gripper.sh close
+./deployment/scripts/drag_teach_gripper.sh position 500
+```
+
+`0=全开，1000=全闭`。`motion_force_percent` 是力百分比，不是牛顿闭环值。开始
+episode 前保持张开，接近物体后闭合，到放置点再张开。所有 episode 使用同一组
+速度/力度。
+
+录制：
+
+```bash
+DATASET_REPO_ID=local/nero_drag_pick_gripper_smoke \
+EPISODES=1 EPISODE_TIME_S=20 RESET_TIME_S=5 \
 ./deployment/scripts/drag_teach_record.sh \
-  /home/work/datasets/lerobot/nero_drag_pick \
-  "pick up the block and place it in the box"
+  /home/work/datasets/lerobot/nero_drag_pick_gripper_2 \
+  "pick up the bottle and place it in the white box"
 ```
 
-脚本会：
-
-1. 检查 bridge 是否为 `joint16 + dry_run`；
-2. 检查 joint/gripper feedback 是否就绪；
-3. 调用标准 `lerobot-record`；
-4. 录制完成后校验 state/action 连续性、FPS 和相机特征。
-
-录制快捷键：
-
-- 右方向键或 `n`：提前结束当前 episode；
-- 左方向键或 `r`：丢弃并重录当前 episode；
-- Esc 或 `q`：停止录制。
-
-需要屏幕预览时：
+追加：
 
 ```bash
-DISPLAY_DATA=true ./deployment/scripts/drag_teach_record.sh \
-  /home/work/datasets/lerobot/nero_drag_pick \
-  "pick up the block and place it in the box"
+DATASET_REPO_ID=local/nero_drag_pick_gripper_smoke \
+RESUME=true EPISODES=49 EPISODE_TIME_S=20 RESET_TIME_S=5 \
+./deployment/scripts/drag_teach_record.sh \
+  /home/work/datasets/lerobot/nero_drag_pick_gripper_2 \
+  "pick up the bottle and place it in the white box"
 ```
 
-## 7. 退出 freedrive
+快捷键：`n/→` 结束，`r/←` 重录，`q/Esc` 停止。
+
+## 6. 退出与校验
 
 ```bash
-ros2 service call /left/set_freedrive std_srvs/srv/SetBool "{data: false}"
 ros2 service call /right/set_freedrive std_srvs/srv/SetBool "{data: false}"
+ros2 service call /left/set_freedrive std_srvs/srv/SetBool "{data: false}"
+
+/home/work/miniforge3/envs/lerobot/bin/python \
+  deployment/scripts/check_drag_teach_dataset.py \
+  /home/work/datasets/lerobot/nero_drag_pick_gripper_2 --strict
 ```
 
-退出后确认姿态稳定，再松手。`leader` 模式下不要直接失能电机。
+重点检查 state/action 对齐、右夹爪是否开合、三路相机是否完整，以及抓放是否成功。
 
-## 8. 单独校验数据集
+## 7. 回看
+
+```bash
+/home/work/miniforge3/envs/lerobot/bin/python -m lerobot.scripts.lerobot_dataset_viz \
+  --repo-id local/nero_drag_pick_gripper_smoke \
+  --root /home/work/datasets/lerobot/nero_drag_pick_gripper_2 \
+  --episode-index 0
+```
+
+无桌面时用 Foxglove：
+
+```bash
+/home/work/miniforge3/envs/lerobot/bin/python -m lerobot.scripts.lerobot_dataset_viz \
+  --repo-id local/nero_drag_pick_gripper_smoke \
+  --root /home/work/datasets/lerobot/nero_drag_pick_gripper_2 \
+  --episode-index 0 --display-mode foxglove --host 0.0.0.0 --web-port 8765
+# 连接 ws://<机器人IP>:8765
+```
+
+## 8. 裁剪
+
+LeRobot 自带编辑 CLI 不能按帧裁剪，使用本仓库工具生成候选区间：
+
+```bash
+cd /home/work/nero_duo_arm
+/home/work/miniforge3/envs/lerobot/bin/python \
+  deployment/scripts/trim_lerobot_dataset.py \
+  /home/work/datasets/lerobot/nero_drag_pick_gripper_2 \
+  --repo-id local/nero_drag_pick_gripper_smoke \
+  --margin-sec 3.0 --merge-gap-sec 0.0 \
+  --suggest-json /home/work/datasets/lerobot/nero_drag_pick_gripper_2_trim_ranges.json
+```
+
+编辑 JSON，把失败片段设为 `"keep": false`。同一个 `group` 会拼接成一个输出
+episode；需要拆分多次抓放时使用 `ep0_a`、`ep0_b` 等组名。
+
+执行裁剪：
 
 ```bash
 /home/work/miniforge3/envs/lerobot/bin/python \
-  deployment/scripts/check_drag_teach_dataset.py \
-  /home/work/datasets/lerobot/nero_drag_pick \
-  --strict
+  deployment/scripts/trim_lerobot_dataset.py \
+  /home/work/datasets/lerobot/nero_drag_pick_gripper_2 \
+  --ranges-file /home/work/datasets/lerobot/nero_drag_pick_gripper_2_trim_ranges.json \
+  --output-root /home/work/datasets/lerobot/nero_drag_pick_gripper_2_trimmed \
+  --new-repo-id local/nero_drag_pick_gripper_2_trimmed --parallel-encoding
 ```
 
-输出中重点看：
+`--margin-sec 3 --merge-gap-sec 0`：每集保留一个连续区间，内部完全不动。
+需要只在外边界留 3 秒但删除内部停顿时，用
+`--margin-sec 0.5 --outer-margin-sec 2.5 --merge-gap-sec 0`。
 
-```text
-action[t] - state[t+1]: median=... p95=... max=...
-max |dt - 1/fps|: ...
-```
+裁剪后再次运行 `check_drag_teach_dataset.py --strict`。
 
-`p95` 建议先以 `0.10` 为阈值。明显偏大时检查 bridge 请求延迟、夹爪反馈和
-录制负载，不要直接开始训练。
+## 9. 上传
 
-## 9. 训练时增广
-
-图像增广由 LeRobot 在训练阶段完成，不修改磁盘上的原始数据：
+只上传裁剪后的正式数据：
 
 ```bash
-DATASET_REPO_ID=local/nero_drag_pick \
-POLICY_REPO_ID=local/nero_drag_pick_smolvla \
-STEPS=20000 SAVE_FREQ=2000 BATCH_SIZE=8 \
+rsync -avP --info=progress2 \
+  /home/work/datasets/lerobot/nero_drag_pick_gripper_2_trimmed/ \
+  zhiyuan@10.10.6.11:/Data/zhiyuan/datasets/lerobot/nero_drag_pick_gripper_2_trimmed/
+```
+
+服务器检查：
+
+```bash
+/home/zhiyuan/miniforge3/envs/lerobot/bin/python - <<'PY'
+import json
+from pathlib import Path
+root = Path('/Data/zhiyuan/datasets/lerobot/nero_drag_pick_gripper_2_trimmed')
+info = json.loads((root / 'meta/info.json').read_text())
+print(info['total_episodes'], info['total_frames'], info['fps'])
+PY
+```
+
+## 10. 训练
+
+先跑 20 步冒烟：
+
+```bash
+cd /home/zhiyuan/nero_duo_arm
+
+DATASET_REPO_ID=local/nero_drag_pick_gripper_2_trimmed \
+POLICY_REPO_ID=local/nero_drag_pick_gripper_smolvla_smoke \
+STEPS=20 SAVE_FREQ=20 BATCH_SIZE=2 \
 ./deployment/scripts/train_xense_nero_smolvla.sh \
-  /home/work/datasets/lerobot/nero_drag_pick \
-  /home/work/checkpoints/nero_drag_pick_smolvla \
+  /Data/zhiyuan/datasets/lerobot/nero_drag_pick_gripper_2_trimmed \
+  /Data/zhiyuan/checkpoints/nero_drag_pick_gripper_smolvla_smoke \
   --dataset.image_transforms.enable=true \
   --dataset.image_transforms.backend=gpu
 ```
 
-对关节轨迹做时间缩放、噪声或起点扰动属于轨迹增广，不是图像增广。第一版
-模型稳定前不要启用；启用后必须检查关节限位、碰撞和低速回放。
+正式训练：
 
-## 10. 部署
+```bash
+DATASET_REPO_ID=local/nero_drag_pick_gripper_2_trimmed \
+POLICY_REPO_ID=local/nero_drag_pick_gripper_smolvla \
+STEPS=20000 SAVE_FREQ=2000 BATCH_SIZE=8 \
+./deployment/scripts/train_xense_nero_smolvla.sh \
+  /Data/zhiyuan/datasets/lerobot/nero_drag_pick_gripper_2_trimmed \
+  /Data/zhiyuan/checkpoints/nero_drag_pick_gripper_smolvla \
+  --dataset.image_transforms.enable=true \
+  --dataset.image_transforms.backend=gpu
+```
 
-训练和部署必须保持同一 `joint16` 契约。GPU policy server 以
-`deployment/config/server_nero_joint16.yaml` 为模板修改 checkpoint 路径；
-控制机 bridge 使用：
+5 集只用于验证链路；正式策略建议至少 50 条成功 episode。
+
+## 11. 部署
+
+以 `deployment/config/server_nero_joint16.yaml` 为模板修改 checkpoint 路径。控制机：
 
 ```bash
 ros2 launch dual_nero_vla_bridge bimanual_vla_bridge.launch.py \
-  action_schema:=joint16 \
-  execution_mode:=stream \
-  allow_real_motion:=true \
-  gripper_enabled:=true \
-  allow_gripper_motion:=true
+  action_schema:=joint16 execution_mode:=stream allow_real_motion:=true \
+  gripper_enabled:=true allow_gripper_motion:=true \
+  left_gripper_present:=false left_gripper_hold_width_m:=0.09
 ```
 
-真机首次运行必须先 dry-run、`ik_dry_run`、低速 stream，并保持现场监护。
+首次真机必须依次经过 `dry_run`、`ik_dry_run`、低速 `stream`。
+
+## 12. 常见故障
+
+- `no right joint feedback`：运行 `check_nero_feedback.sh can_right`。若出现
+  `Failed to get firmware version`，右臂可能在 teaching/leader 模式；重启
+  `drag_teach_start_local.sh` 会自动恢复。
+- `no left gripper width`：当前没有左夹爪，bridge 必须设置
+  `left_gripper_present:=false left_gripper_hold_width_m:=0.09`。
+- 夹爪宽度异常：话题必须是米，例如 `0.00189`；出现几十或上百时重新编译
+  `dual_nero_control`。
+- 缺少 `base_0_rgb`：`rs-enumerate-devices -s` 必须包含 `263422075415`。
+- OP3 不能手动硬掰：没有 torque-off/backdrive 接口，使用
+  `drag_teach_gripper.sh` 控制并记录实际反馈。
