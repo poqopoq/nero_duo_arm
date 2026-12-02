@@ -61,7 +61,7 @@ DRAG_TEACH_GRIPPER_DECELERATION_PERCENT=50 \
 ./deployment/scripts/drag_teach_start_local.sh
 ```
 
-脚本会清理旧进程，恢复 teaching/leader 模式，启动双臂驱动、三路相机、右侧 RS485
+脚本会清理旧进程，恢复 teaching/leader 模式，启动双臂驱动、三路相机、右侧 CAN FD
 夹爪和 `joint16 + dry_run` bridge，并预检相机、夹爪和 bridge。
 
 ```bash

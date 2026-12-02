@@ -12,7 +12,7 @@ ros2_ws/src/
   dual_nero_control/           # trajectory bridge and OmniPicker 3 ROS 2 driver
   dual_nero_moveit_config/     # dual-arm MoveIt configuration
   dual_nero_calibration/       # camera extrinsics + gripper TCP/opening calibration
-  dual_nero_gripper_ft_sensor/ # gripper six-axis force/torque UART driver
+  dual_nero_gripper_ft_sensor/ # fingertip force sensor drivers (CAN FD integration lives in dual_nero_control)
   dual_nero_webapp/            # browser joint and camera dashboard
 
 dependencies/pyAgxArm/         # official AgileX Python SDK submodule

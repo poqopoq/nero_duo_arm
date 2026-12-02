@@ -15,9 +15,12 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter as NodeParameter
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float32, Int32
+from std_msgs.msg import Float32, Int32, UInt16MultiArray
 from std_srvs.srv import Empty, SetBool, Trigger
+
+from dual_nero_gripper_ft_sensor_msgs.msg import SixAxisForce
 
 from .omnipicker_gripper import (
     DEFAULT_BITRATE,
@@ -29,13 +32,21 @@ from .omnipicker_gripper import (
     STATE_REACHED,
     STATE_STALLED,
     CanTransportError,
+    TACTILE_QUERY_DATA,
+    TACTILE_SUB_ALL,
+    TACTILE_SUB_FACE_A,
+    TACTILE_SUB_FACE_B,
     OmniPickerStatus,
     control_frame,
     decode_position_query,
     decode_status,
+    decode_tactile_sample,
     make_transport,
+    position_command_frame,
     position_from_can,
     position_query_frame,
+    tactile_query_frame,
+    tactile_raw_u16,
 )
 from .zqwl_canfd import DEFAULT_SERIAL_BAUD, STABLE_PORT, ZqwlCanFd, ZqwlError
 
@@ -74,6 +85,9 @@ class OmniPickerNode(Node):
         self.declare_parameter('enable_motor_on_start', False)
         self.declare_parameter('auto_enable_on_command', True)
         self.declare_parameter('feedback_rate', 20.0)
+        self.declare_parameter('publish_tactile', True)
+        self.declare_parameter('tactile_rate', 1000.0)
+        self.declare_parameter('tactile_combined_query', True)
         self.declare_parameter('feedback_timeout_sec', 1.0)
         self.declare_parameter('receive_timeout_sec', 0.025)
         self.declare_parameter('status_rate', 20.0)
@@ -106,6 +120,18 @@ class OmniPickerNode(Node):
         self.declare_parameter('position_topic', f'/{prefix}/position')
         self.declare_parameter('width_topic', f'/{prefix}/width')
         self.declare_parameter('status_topic', f'/{prefix}/status')
+        self.declare_parameter(
+            'tactile_topic_face_a', f'/{prefix}/tactile/a')
+        self.declare_parameter(
+            'tactile_topic_face_b', f'/{prefix}/tactile/b')
+        self.declare_parameter(
+            'tactile_raw_topic_face_a', f'/{prefix}/tactile/a/raw')
+        self.declare_parameter(
+            'tactile_raw_topic_face_b', f'/{prefix}/tactile/b/raw')
+        self.declare_parameter(
+            'tactile_frame_id_face_a', f'{prefix}_tactile_a')
+        self.declare_parameter(
+            'tactile_frame_id_face_b', f'{prefix}_tactile_b')
         self.declare_parameter('command_topic', f'/{prefix}/position_cmd')
         self.declare_parameter('speed_topic', f'/{prefix}/speed_cmd')
         self.declare_parameter('enable_service', f'/{prefix}/enable')
@@ -134,6 +160,10 @@ class OmniPickerNode(Node):
         self._auto_enable_on_command = bool(
             gp('auto_enable_on_command').value)
         self._feedback_rate = float(gp('feedback_rate').value)
+        self._publish_tactile = bool(gp('publish_tactile').value)
+        self._tactile_rate = float(gp('tactile_rate').value)
+        self._tactile_combined_query = bool(
+            gp('tactile_combined_query').value)
         self._feedback_timeout = float(gp('feedback_timeout_sec').value)
         self._receive_timeout = float(gp('receive_timeout_sec').value)
         self._status_rate = float(gp('status_rate').value)
@@ -165,6 +195,8 @@ class OmniPickerNode(Node):
             self._position_max, int(gp('command_max').value))
         self._opening_min = float(gp('opening_min_mm').value)
         self._opening_max = float(gp('opening_max_mm').value)
+        self._tactile_frame_id_a = str(gp('tactile_frame_id_face_a').value)
+        self._tactile_frame_id_b = str(gp('tactile_frame_id_face_b').value)
         self._action_name = str(gp('action_name').value)
         self._estop_service = str(gp('estop_service').value)
         self._clear_fault_service = str(gp('clear_fault_service').value)
@@ -184,6 +216,10 @@ class OmniPickerNode(Node):
             self.get_logger().warn(
                 'brs=true requires CAN-FD; disabling BRS for classic CAN')
             self._brs = False
+        if self._publish_tactile and not self._can_fd:
+            self.get_logger().warn(
+                'publish_tactile requires CAN-FD; tactile publishing disabled')
+            self._publish_tactile = False
 
         self._callback_group = ReentrantCallbackGroup()
         self._io_lock = threading.Lock()
@@ -227,6 +263,28 @@ class OmniPickerNode(Node):
             Float32, str(gp('width_topic').value), 10)
         self._status_pub = self.create_publisher(
             DiagnosticArray, str(gp('status_topic').value), 10)
+        tactile_qos = QoSProfile(
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+        self._tactile_pub_a = None
+        self._tactile_pub_b = None
+        self._tactile_raw_pub_a = None
+        self._tactile_raw_pub_b = None
+        if self._publish_tactile:
+            self._tactile_pub_a = self.create_publisher(
+                SixAxisForce, str(gp('tactile_topic_face_a').value),
+                tactile_qos)
+            self._tactile_pub_b = self.create_publisher(
+                SixAxisForce, str(gp('tactile_topic_face_b').value),
+                tactile_qos)
+            self._tactile_raw_pub_a = self.create_publisher(
+                UInt16MultiArray,
+                str(gp('tactile_raw_topic_face_a').value), tactile_qos)
+            self._tactile_raw_pub_b = self.create_publisher(
+                UInt16MultiArray,
+                str(gp('tactile_raw_topic_face_b').value), tactile_qos)
 
         self._command_sub = self.create_subscription(
             Int32,
@@ -315,6 +373,8 @@ class OmniPickerNode(Node):
             raise ValueError('parallel_gripper_width_mm must be positive')
         if self._feedback_rate <= 0.0 or self._status_rate <= 0.0:
             raise ValueError('feedback_rate and status_rate must be positive')
+        if self._tactile_rate <= 0.0:
+            raise ValueError('tactile_rate must be positive')
         if self._receive_timeout < 0.0:
             raise ValueError('receive_timeout_sec must be non-negative')
         if self._feedback_timeout <= 0.0 or self._goal_timeout <= 0.0:
@@ -415,19 +475,30 @@ class OmniPickerNode(Node):
         transport = self._transport
         if transport is None:
             raise CanTransportError('CAN transport is not open')
-        frame = control_frame(
-            position=position,
-            speed_percent=self._motion_speed_percent,
-            force_percent=self._motion_force_percent,
-            acceleration_percent=self._motion_accel_percent,
-            deceleration_percent=self._motion_decel_percent,
-            device_id=self._device_id,
-            channel=self._channel,
-            fd=self._can_fd,
-            brs=self._brs,
-            position_min=self._position_min,
-            position_max=self._position_max,
-        )
+        if self._can_fd and self._transport_kind != 'rs485':
+            frame = position_command_frame(
+                position=position,
+                device_id=self._device_id,
+                channel=self._channel,
+                fd=True,
+                brs=self._brs,
+                position_min=self._position_min,
+                position_max=self._position_max,
+            )
+        else:
+            frame = control_frame(
+                position=position,
+                speed_percent=self._motion_speed_percent,
+                force_percent=self._motion_force_percent,
+                acceleration_percent=self._motion_accel_percent,
+                deceleration_percent=self._motion_decel_percent,
+                device_id=self._device_id,
+                channel=self._channel,
+                fd=self._can_fd,
+                brs=self._brs,
+                position_min=self._position_min,
+                position_max=self._position_max,
+            )
         transport.send(frame)
 
     def _handle_position_query(self, position_raw: int) -> None:
@@ -459,6 +530,35 @@ class OmniPickerNode(Node):
                     position_raw=position_raw,
                 )
         self._publish_feedback_messages()
+
+    def _handle_tactile(self, sample) -> None:
+        if not self._publish_tactile:
+            return
+        stamp = self.get_clock().now().to_msg()
+        if sample.face_a and self._tactile_pub_a is not None:
+            message = SixAxisForce()
+            message.header.stamp = stamp
+            message.header.frame_id = self._tactile_frame_id_a
+            message.sensor_id = f'{self._side}_tactile_a'
+            message.serial_number = ''
+            message.data = [float(value) for value in sample.face_a]
+            self._tactile_pub_a.publish(message)
+        if sample.face_b and self._tactile_pub_b is not None:
+            message = SixAxisForce()
+            message.header.stamp = stamp
+            message.header.frame_id = self._tactile_frame_id_b
+            message.sensor_id = f'{self._side}_tactile_b'
+            message.serial_number = ''
+            message.data = [float(value) for value in sample.face_b]
+            self._tactile_pub_b.publish(message)
+        if sample.raw_face_a and self._tactile_raw_pub_a is not None:
+            raw = UInt16MultiArray()
+            raw.data = list(tactile_raw_u16(sample.raw_face_a))
+            self._tactile_raw_pub_a.publish(raw)
+        if sample.raw_face_b and self._tactile_raw_pub_b is not None:
+            raw = UInt16MultiArray()
+            raw.data = list(tactile_raw_u16(sample.raw_face_b))
+            self._tactile_raw_pub_b.publish(raw)
 
     def _handle_status(self, status: OmniPickerStatus) -> None:
         if status.position_byte is None:
@@ -528,19 +628,39 @@ class OmniPickerNode(Node):
         self._publish_feedback_messages()
 
     def _io_loop(self) -> None:
-        period = 1.0 / self._feedback_rate
+        position_period = 1.0 / self._feedback_rate
+        tactile_period = (
+            1.0 / self._tactile_rate if self._publish_tactile
+            else float('inf'))
+        loop_period = min(position_period, tactile_period)
+        next_position = time.monotonic()
+        next_tactile = next_position
         while not self._stop_event.is_set():
             loop_start = time.monotonic()
-            with self._state_lock:
-                target = self._target_position
-                should_send = bool(
-                    self._allow_motion and self._enabled and target is not None
-                    and self._estop_latched is False
-                    and self._fault_reason is None)
-            if should_send:
+            position_due = loop_start >= next_position
+            tactile_due = (
+                self._publish_tactile and loop_start >= next_tactile)
+            if position_due:
+                next_position += position_period
+                if next_position <= loop_start:
+                    next_position = loop_start + position_period
+                with self._state_lock:
+                    target = self._target_position
+                    should_send = bool(
+                        self._allow_motion and self._enabled
+                        and target is not None
+                        and self._estop_latched is False
+                        and self._fault_reason is None)
                 try:
                     with self._io_lock:
-                        self._send_target(int(target))
+                        if should_send:
+                            self._send_target(int(target))
+                        transport = self._transport
+                        if transport is not None and self._can_fd:
+                            transport.send(position_query_frame(
+                                device_id=self._device_id,
+                                channel=self._channel,
+                                brs=self._brs))
                     self._io_error_count = 0
                 except CanTransportError as exc:
                     self._io_error_count += 1
@@ -548,22 +668,55 @@ class OmniPickerNode(Node):
                             or loop_start - self._last_io_error_log > 2.0):
                         self._last_io_error_log = loop_start
                         self._set_fault(f'CAN-FD send failed: {exc}')
+            if tactile_due:
+                next_tactile += tactile_period
+                if next_tactile <= loop_start:
+                    next_tactile = loop_start + tactile_period
+                try:
+                    with self._io_lock:
+                        transport = self._transport
+                        if transport is not None:
+                            if self._tactile_combined_query:
+                                transport.send(tactile_query_frame(
+                                    device_id=self._device_id,
+                                    query=TACTILE_QUERY_DATA,
+                                    sub=TACTILE_SUB_ALL,
+                                    channel=self._channel,
+                                    fd=True,
+                                    brs=self._brs))
+                            else:
+                                for sub in (
+                                        TACTILE_SUB_FACE_A,
+                                        TACTILE_SUB_FACE_B):
+                                    transport.send(tactile_query_frame(
+                                        device_id=self._device_id,
+                                        query=TACTILE_QUERY_DATA,
+                                        sub=sub,
+                                        channel=self._channel,
+                                        fd=True,
+                                        brs=self._brs))
+                except CanTransportError as exc:
+                    if loop_start - self._last_io_error_log > 2.0:
+                        self._last_io_error_log = loop_start
+                        self.get_logger().warn(
+                            f'tactile query failed: {exc}')
             try:
                 with self._io_lock:
                     transport = self._transport
-                    if transport is not None and self._can_fd:
-                        transport.send(position_query_frame(
-                            device_id=self._device_id,
-                            channel=self._channel,
-                            brs=self._brs))
                     frames = (
-                        transport.receive(self._receive_timeout)
+                        transport.receive(min(
+                            self._receive_timeout, loop_period))
                         if transport is not None else [])
                 for frame in frames:
                     queried_position = decode_position_query(
                         frame, self._device_id)
                     if queried_position is not None:
                         self._handle_position_query(queried_position)
+                        continue
+                    tactile = decode_tactile_sample(
+                        frame, self._device_id)
+                    if tactile is not None:
+                        self._handle_tactile(tactile)
                         continue
                     status = decode_status(frame, self._device_id)
                     if status is not None:
@@ -579,9 +732,10 @@ class OmniPickerNode(Node):
                 if self._latch_motion_timeout:
                     self._set_fault(
                         'OmniPicker status feedback timed out during motion')
-            remaining = period - (time.monotonic() - loop_start)
+            next_wake = min(next_position, next_tactile)
+            remaining = next_wake - time.monotonic()
             if remaining > 0.0:
-                self._stop_event.wait(remaining)
+                self._stop_event.wait(min(loop_period, remaining))
 
     def _begin_motion(self, position: int, owner: str) -> tuple[bool, str]:
         if not self._allow_motion:

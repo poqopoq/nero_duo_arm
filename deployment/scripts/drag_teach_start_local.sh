@@ -5,6 +5,8 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 ros_ws="${repo_root}/ros2_ws"
 session="${DRAG_TEACH_TMUX_SESSION:-drag_teach}"
+gripper_backend="${DRAG_TEACH_GRIPPER_BACKEND:-canfd}"
+right_zqwl_port="${DRAG_TEACH_RIGHT_ZQWL_PORT:-/dev/serial/by-id/usb-ZQWL-CANFD_ZQWL-CANFD_6A649697220A-if00}"
 rs485_port="${DRAG_TEACH_RS485_PORT:-/dev/ttyUSB6}"
 auto_enable="${DRAG_TEACH_AUTO_ENABLE:-false}"
 recover_limits="${DRAG_TEACH_RECOVER_LIMITS:-false}"
@@ -23,6 +25,26 @@ case "${recover_teaching}" in true|false) ;; *) echo "DRAG_TEACH_RECOVER_TEACHIN
 case "${gripper_motion}" in true|false) ;; *) echo "DRAG_TEACH_GRIPPER_MOTION must be true or false" >&2; exit 2 ;; esac
 case "${gripper_allow_motion}" in true|false) ;; *) echo "DRAG_TEACH_GRIPPER_ALLOW_MOTION must be true or false" >&2; exit 2 ;; esac
 case "${gripper_enable_motor}" in true|false) ;; *) echo "DRAG_TEACH_GRIPPER_ENABLE_MOTOR must be true or false" >&2; exit 2 ;; esac
+case "${gripper_backend}" in
+  canfd)
+    gripper_transport="zqwl"
+    gripper_port="${right_zqwl_port}"
+    serial_baudrate="921600"
+    can_fd="true"
+    brs="true"
+    ;;
+  rs485)
+    gripper_transport="rs485"
+    gripper_port="${rs485_port}"
+    serial_baudrate="460800"
+    can_fd="false"
+    brs="false"
+    ;;
+  *)
+    echo "DRAG_TEACH_GRIPPER_BACKEND must be canfd or rs485, got: ${gripper_backend}" >&2
+    exit 2
+    ;;
+esac
 if [[ "${gripper_enable_motor}" == true && "${gripper_allow_motion}" != true ]]; then
   echo "DRAG_TEACH_GRIPPER_ENABLE_MOTOR=true requires DRAG_TEACH_GRIPPER_ALLOW_MOTION=true" >&2
   exit 2
@@ -40,7 +62,10 @@ for setting in \
 done
 
 command -v tmux >/dev/null || { echo "missing tmux" >&2; exit 1; }
-[[ -e "${rs485_port}" ]] || { echo "RS485 port not found: ${rs485_port}" >&2; exit 1; }
+[[ -e "${gripper_port}" ]] || {
+  echo "${gripper_backend} gripper adapter not found: ${gripper_port}" >&2
+  exit 1
+}
 
 set +u
 source /opt/ros/humble/setup.bash
@@ -102,7 +127,7 @@ tmux set-option -t "${session}" remain-on-exit on
 tmux new-window -d -t "${session}" -n cameras \
   "cd '${repo_root}'; source /opt/ros/humble/setup.bash; source '${ros_ws}/install/setup.bash'; export LD_LIBRARY_PATH=/home/work/.local/opt/realsense-2.59/opt/ros/humble/lib/x86_64-linux-gnu:\${LD_LIBRARY_PATH:-}; exec ros2 launch dual_nero_cameras all_cameras.launch.py"
 tmux new-window -d -t "${session}" -n gripper \
-  "cd '${repo_root}'; source /opt/ros/humble/setup.bash; source '${ros_ws}/install/setup.bash'; exec ros2 launch dual_nero_control dual_grippers.launch.py left_enabled:=false right_enabled:=true right_transport:=rs485 right_port:=${rs485_port} serial_baudrate:=460800 allow_motion:=${gripper_allow_motion} enable_motor:=${gripper_enable_motor} can_fd:=false brs:=false parallel_gripper_width_mm:=90.0 motion_speed_percent:=${gripper_speed_percent} motion_force_percent:=${gripper_force_percent} motion_acceleration_percent:=${gripper_accel_percent} motion_deceleration_percent:=${gripper_decel_percent}"
+  "cd '${repo_root}'; source /opt/ros/humble/setup.bash; source '${ros_ws}/install/setup.bash'; exec ros2 launch dual_nero_control dual_grippers.launch.py left_enabled:=false right_enabled:=true right_transport:=${gripper_transport} right_port:=${gripper_port} serial_baudrate:=${serial_baudrate} allow_motion:=${gripper_allow_motion} enable_motor:=${gripper_enable_motor} can_fd:=${can_fd} brs:=${brs} publish_tactile:=true parallel_gripper_width_mm:=90.0 motion_speed_percent:=${gripper_speed_percent} motion_force_percent:=${gripper_force_percent} motion_acceleration_percent:=${gripper_accel_percent} motion_deceleration_percent:=${gripper_decel_percent}"
 tmux new-window -d -t "${session}" -n bridge \
   "cd '${repo_root}'; source /opt/ros/humble/setup.bash; source '${ros_ws}/install/setup.bash'; exec ros2 launch dual_nero_vla_bridge bimanual_vla_bridge.launch.py action_schema:=joint16 execution_mode:=dry_run allow_real_motion:=false gripper_enabled:=false allow_gripper_motion:=false left_gripper_present:=false left_gripper_hold_width_m:=0.09"
 

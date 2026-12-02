@@ -19,7 +19,8 @@ def _gripper_node(
         cancel_stops_motion, motion_speed_percent,
         motion_force_percent, motion_acceleration_percent,
         motion_deceleration_percent, position_tolerance,
-        command_max, parallel_gripper_width_mm, condition=None) -> Node:
+        command_max, parallel_gripper_width_mm,
+        publish_tactile, tactile_rate, condition=None) -> Node:
     return Node(
         package='dual_nero_control',
         executable=f'{side}_gripper_node',
@@ -45,6 +46,15 @@ def _gripper_node(
             'opening_max_mm': ParameterValue(
                 parallel_gripper_width_mm, value_type=float),
             'feedback_rate': 20.0,
+            'publish_tactile': ParameterValue(
+                publish_tactile, value_type=bool),
+            'tactile_rate': ParameterValue(tactile_rate, value_type=float),
+            'tactile_topic_face_a': f'/{side}_gripper/tactile/a',
+            'tactile_topic_face_b': f'/{side}_gripper/tactile/b',
+            'tactile_raw_topic_face_a': f'/{side}_gripper/tactile/a/raw',
+            'tactile_raw_topic_face_b': f'/{side}_gripper/tactile/b/raw',
+            'tactile_frame_id_face_a': f'{side}_gripper_tactile_a',
+            'tactile_frame_id_face_b': f'{side}_gripper_tactile_b',
             'position_tolerance': ParameterValue(
                 position_tolerance, value_type=int),
             'command_max': ParameterValue(command_max, value_type=int),
@@ -102,6 +112,8 @@ def generate_launch_description():
     command_max = LaunchConfiguration('command_max')
     parallel_gripper_width_mm = LaunchConfiguration(
         'parallel_gripper_width_mm')
+    publish_tactile = LaunchConfiguration('publish_tactile')
+    tactile_rate = LaunchConfiguration('tactile_rate')
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -166,6 +178,12 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'parallel_gripper_width_mm', default_value='120.0',
             description='Physical opening represented by /width'),
+        DeclareLaunchArgument(
+            'publish_tactile', default_value='true',
+            description='Read and publish both OP3 fingertip sensors'),
+        DeclareLaunchArgument(
+            'tactile_rate', default_value='1000.0',
+            description='Fingertip sensor polling rate in Hz'),
         _gripper_node(
             'left', left_transport, left_port, left_can_interface,
             allow_motion, enable_motor, serial_baudrate, can_fd, brs, goal_timeout,
@@ -174,6 +192,7 @@ def generate_launch_description():
             motion_acceleration_percent, motion_deceleration_percent,
             position_tolerance, command_max,
             parallel_gripper_width_mm,
+            publish_tactile, tactile_rate,
             condition=IfCondition(left_enabled)),
         _gripper_node(
             'right', right_transport, right_port, right_can_interface,
@@ -183,5 +202,6 @@ def generate_launch_description():
             motion_acceleration_percent, motion_deceleration_percent,
             position_tolerance, command_max,
             parallel_gripper_width_mm,
+            publish_tactile, tactile_rate,
             condition=IfCondition(right_enabled)),
     ])

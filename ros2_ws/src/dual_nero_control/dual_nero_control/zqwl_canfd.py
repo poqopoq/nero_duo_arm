@@ -306,21 +306,43 @@ class FrameParser:
                 return None, 0
             return Heartbeat(bytes(self._buffer[:length])), length
 
-        dlc = function_or_dlc & 0x0F
-        if dlc > 8:
-            if len(self._buffer) < 7:
-                return None
-            if not (int.from_bytes(self._buffer[3:7], 'big') & 0x80000000):
-                del self._buffer[0]
-                return None, 0
-        payload_length = DLC_TO_LENGTH[dlc]
-        length = 8 + payload_length
-        if len(self._buffer) < length:
-            return None
-        candidate = bytes(self._buffer[:length])
-        if candidate[-1] != CAN_TAIL:
+        # The vendor protocol is asymmetric: host requests put the CAN-FD DLC
+        # code in byte 1, while device responses put the actual payload length
+        # there (for example 0x20 for 32 bytes and 0x40 for 64 bytes).  Try
+        # both interpretations so echoed requests and device replies share one
+        # parser.
+        raw_length = function_or_dlc & 0x7F
+        lengths = []
+        if raw_length <= 64:
+            lengths.append(raw_length)
+        dlc_length = DLC_TO_LENGTH.get(function_or_dlc & 0x0F)
+        if dlc_length is not None and dlc_length not in lengths:
+            lengths.append(dlc_length)
+        if not lengths:
             del self._buffer[0]
             return None, 0
+
+        candidate = None
+        for payload_length in lengths:
+            length = 8 + payload_length
+            if len(self._buffer) < length:
+                continue
+            current = bytes(self._buffer[:length])
+            if current[-1] != CAN_TAIL:
+                continue
+            if (payload_length > 8
+                    and not (int.from_bytes(current[3:7], 'big')
+                             & 0x80000000)):
+                continue
+            candidate = (current, payload_length)
+            break
+        if candidate is None:
+            if len(self._buffer) < 8 + max(lengths):
+                return None
+            del self._buffer[0]
+            return None, 0
+        candidate, payload_length = candidate
+        length = len(candidate)
 
         frame_info_2 = candidate[2]
         channel = (

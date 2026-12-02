@@ -9,9 +9,10 @@
 > `ctag_left_gripper_node` / `ctag_right_gripper_node`。
 
 
-> **2026-11-25 更新**:现场夹爪已改为 **RS485** 连接(不再走 CAN FD)。
-> RS485 使用 `460800@8N1` 和 `EE55 + 29位寄存器ID` 帧,详见第 8 节。
-> 下方 CAN FD 内容仍然有效,用于切回 CAN FD 或对照协议。
+> **2026-12-02 更新**:现场夹爪和两片指尖传感器已切回 **CAN FD**。
+> CAN FD 夹爪控制使用官方 29 位寄存器写 `0x13/sub 0x01`；指尖传感器使用
+> 扩展帧读取寄存器 `0x06`。旧简化标准帧仅保留给经典 CAN/RS485 兼容路径。
+> RS485 驱动保留作兼容/诊断用途，但不再是现场默认链路。
 
 官方模型文件已经复制到 `dual_nero_description/meshes/omnipicker3/`，来源记录
 见 `meshes/omnipicker3/SOURCE.md`。
@@ -59,6 +60,35 @@ ip -details link show can0
 
 左右夹爪在独立接口时通常使用 `can0`、`can1`。
 
+也可以使用仓库脚本：
+
+```bash
+sudo ./deployment/scripts/enable_canfd.sh can0 1000000 5000000
+sudo ./deployment/scripts/enable_canfd.sh can1 1000000 5000000
+```
+
+### 1.3 ZQWL UCANFD-100E 与 `zlgcan` 后端
+
+ZQWL `UCANFD-100E` 的厂商工具确实通过 ZLG `zlgcan` API 访问，设备类型为
+`ZCAN_USBCANFD_100U=42`，通信协议为 CAN FD 29 位扩展帧、默认 `1M/5M`。
+本机资料目录
+`/home/work/canfd_for_gripper/标准CAN FD兼容CAN协议资料/` 中的
+`zcan_wrapper.py` 也明确封装了该 DLL。
+
+但厂商随资料提供的是 Windows `zlgcan.dll`。AGILINK Linux SDK 中名为
+`zlgcan` 的后端实际加载 `libusbcanfd.so`，只枚举 ZLG/CANFD USB
+VID/PID；当前 ZQWL 设备枚举为 `3562:0101`，因此 Linux 下直接调用
+`OmniPicker3.create_hand_by_zlgcan()` 会报告 `Device not found`。
+
+在本 Linux 控制机上有两种可用方式：
+
+1. 使用本项目已有的 `transport=zqwl` CDC CAN FD 后端（当前默认）；
+2. 向厂商获取 Linux `libzlgcan.so`/UCANFD Linux SDK 后，再增加对应后端。
+
+不要在 Linux 上把 ZQWL 设备直接配置为 `transport=zlgcan`，也不要尝试加载
+Windows `zlgcan.dll`。`zqwl` 后端发送的仍然是 CAN FD 帧，不是 RS485 或经典
+CAN。
+
 ## 2. 直接控制
 
 `gripper.sh` 不依赖 ROS，适合首次接线和 CAN FD 排查。先停止占用适配器的
@@ -97,8 +127,9 @@ CAN FD + BRS。旧固件需要经典 CAN 兼容模式时使用 `--classic-can`�
   --transport socketcan --interface can1
 ```
 
-节点还会按 `feedback_rate` 发送 OP3 SDK 使用的只读位置查询
-`0x01130100 | can_node_id`。因此 `allow_motion:=false` 时位置、开度和诊断仍会更新。
+节点还会按 `feedback_rate` 发送只读位置查询
+`0x01130100 | can_node_id`，数据段为 2 字节读请求；夹爪返回 2 字节
+little-endian 位置。因此 `allow_motion:=false` 时位置、开度和诊断仍会更新。
 官方简化状态帧则在收到控制命令后上报故障和运动状态。
 
 ## 3. ROS 2 启动
@@ -164,7 +195,7 @@ link 和 15 个 joint。厂商 URDF 未提供闭环约束的 mimic 参数，因�
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | `/<side>_gripper/position_cmd` | `std_msgs/Int32` | `0=张开`，`1000=闭合`；会限制到 `command_max` |
-| `/<side>_gripper/speed_cmd` | `std_msgs/Int32` | 速度百分比 `1..100` |
+| `/<side>_gripper/speed_cmd` | `std_msgs/Int32` | 旧简化帧兼容接口；CAN FD 寄存器位置写不使用该字段 |
 | `/<side>_gripper/position` | `std_msgs/Int32` | 上游位置换算到 `0..1000` |
 | `/<side>_gripper/width` | `std_msgs/Float32` | 线性开度估计，配置的最大开度默认 120 mm |
 | `/<side>_gripper/state` | `sensor_msgs/JointState` | 关节状态 |
@@ -185,21 +216,66 @@ link 和 15 个 joint。厂商 URDF 未提供闭环约束的 mimic 参数，因�
 | `brs` | `true` | 数据相位使用 5 Mbps |
 | `feedback_rate` | `20 Hz` | 控制/状态刷新率 |
 | `feedback_timeout_sec` | `1.0` | 运动中反馈超时 |
-| `motion_speed_percent` | `50` | 官方 `Vel Cmd` 百分比 |
-| `motion_force_percent` | `100` | 官方 `Force Cmd` 百分比 |
-| `motion_acceleration_percent` | `100` | 官方 `Acc Cmd` 百分比 |
-| `motion_deceleration_percent` | `100` | 官方 `Dec Cmd` 百分比 |
+| `motion_speed_percent` | `50` | 旧简化帧兼容参数；CAN FD 寄存器位置写不携带速度 |
+| `motion_force_percent` | `100` | 旧简化帧兼容参数；CAN FD 寄存器位置写不携带力限 |
+| `motion_acceleration_percent` | `100` | 旧简化帧兼容参数 |
+| `motion_deceleration_percent` | `100` | 旧简化帧兼容参数 |
 | `position_tolerance` | `8` | `0..1000` 位置容差 |
 | `joint_name` | `<side>_op3_joint1` | URDF/MoveIt 主关节 |
 | `joint_open_m` / `joint_closed_m` | `0.0` / `0.02` | 官方 `joint1` 直线关节两端 |
 | `parallel_gripper_width_mm` | `120` | `width` 话题的标称开度上限 |
 
-`Force Cmd` 是厂商协议的力/力矩百分比，不是 N 或 Nm 的闭环传感器读数。
-触觉数据和 SDK 的毫米行程/gentle-grip 扩展接口没有接入这个简化协议。
+CAN FD 主路径当前写入目标位置寄存器；速度、加速度和力限制由固件默认策略
+决定。旧简化帧的 `Force Cmd` 是百分比，不是 N 或 Nm 的闭环读数。
 
 ## 5. 官方协议摘要
 
-下表来自官网 OmniPicker 手册第 6.3 节。
+### 5.1 CAN FD 寄存器控制
+
+位置写入使用 29 位扩展帧：
+
+```text
+ID = 0x01130181       # device_id=1, 0x13/sub 0x01, write=1
+DATA = target_i16      # 0..4095，小端
+```
+
+位置读取：
+
+```text
+ID = 0x01130101
+DATA = 00 00
+```
+
+设备返回 2 字节 little-endian 实际位置。该路径已经通过右夹爪
+`979 -> 950 -> 979` 小行程实测。
+
+#### 行程 + 速度 + 电流控制
+
+官方行程模式使用 `0x14/sub 0x00`：
+
+```text
+ID = 0x00140181
+DATA = A0 + stroke_i16 + speed_rpm_i16 + current_ma_i16
+```
+
+- `A0`：mode 5 行程控制帧头
+- `stroke_i16`：目标行程，单位 `0.01 mm`
+- `speed_rpm_i16`：最大速度，`0..5000 rpm`
+- `current_ma_i16`：最大电流，`0..3500 mA`
+
+直接测试：
+
+```bash
+./deployment/scripts/gripper.sh right stroke \
+  --target-mm 6.0 --speed-rpm 100 --current-ma 500 --timeout 8
+```
+
+该命令只发送一次行程目标并等待位置稳定。行程开口的机械零点需要现场标定，
+首次使用应先做小行程验证。
+
+### 5.2 旧简化协议（兼容路径）
+
+下表来自官网 OmniPicker 手册第 6.3 节，当前仅用于经典 CAN/RS485 兼容。
 
 下位控制帧，CAN ID = `can_node_id`：
 
@@ -239,65 +315,79 @@ OP3 简化 CAN 协议没有提供“物理失能电机”的确认字段。本�
 5. 再执行 `test_gripper_estop.py` 和 MoveIt 小幅动作验收。
 6. 完成机械几何/TCP 标定后，才允许把夹爪位置纳入抓取策略和自动数据采集。
 
-## 8. RS485 连接(现场当前使用)
+## 8. 指尖传感器 CAN FD 寄存器
 
-现场 OP3 已切到 RS485:适配器 `TR+/TR-` 接夹爪 6PIN 的 `RS485_A/B`,
-设备 ID `1`,波特率 `460800@8N1`。
+两片指尖传感器由 OP3 控制器通过寄存器 `0x06` 暴露，不再单独占用 USB 串口。
+请求使用 29 位扩展帧，数据区为 1 字节查询码；应答仍使用相同扩展帧 ID。
 
-### 8.1 关键结论
+### 8.1 CAN ID 与查询
 
-- 现场固件使用**官方 SDK 完整寄存器协议**,不是手册第 6.4.3 节的简化
-  `0x4141` 帧,也不是 Modbus RTU;
-- 帧格式与 CAN 寄存器协议相同,只是用 RS485 承载:
+29 位 ID 的构成：
 
 ```text
-EE 55 | 29位ID(4B 小端) | len | data | CRC16(2B 小端)
+bit28-24 sub | bit23-18 reg 高6位 | bit17-16 reg 低2位 |
+bit15-8 product=0x01 | bit7 R/W | bit6-0 device_id
 ```
 
-- 29 位 ID:`bit28-24 sub | bit23-18 reg 高6位 | bit17-16 reg 低2位 |
-  bit15-8 product=0x01 | bit7 R/W | bit6-0 dev`;
-- 实测位置查询:`EE 55 01 01 13 01 00 D5 62` →
-  `EE 55 01 01 13 01 02 51 00 43 29`(位置 81);
-- 空闲时总线上没有自动上传,是纯请求/应答;
-- 同一适配器上可以挂多个设备(按 device ID 区分),但本机实测 ttyUSB6
-  上只有 OP3(device 1)。
+| 寄存器 | 子寄存器 | CAN ID (device_id=1) | 用途 |
+|---|---:|---:|---|
+| `0x06` | `0x00` | `0x00060101` | 一次读取面 A + 面 B |
+| `0x06` | `0x01` | `0x01060101` | 面 A |
+| `0x06` | `0x02` | `0x02060101` | 面 B |
+| `0x13` | `0x01` | `0x01130101` | 位置只读查询 |
 
-### 8.2 常用寄存器
+查询数据：
 
-| reg | 说明 | sub |
-| --- | --- | --- |
-| `0x06` | 触觉/六维力 | `0x00` 全部、`0x01` 面A、`0x02` 面B |
-| `0x13` | 位置控制 | `0x01`,i16,0..4095 |
-| `0x14` | 位置+电流混合 | `0x00` |
-| `0x15` | 轻柔夹持 | `0x00` |
-| `0x20` | 错误码 | `0x01` |
+| data[0] | 含义 |
+|---:|---|
+| `0x00` | 读取当前数据帧 |
+| `0x01` | 读取传感器数量/点数 |
+| `0x02` | 读取点数元数据 |
+| `0x03` | 读取单点数据长度 |
+| `0x04` | 读取回复帧数 |
 
-### 8.3 工具
+数据应答格式为 `总帧数(1B), 帧序号(1B), 面A数据, 面B数据`。当前固件每个面
+返回 24 字节；现场六维力固件将其解释为 `6 x float32(LE)`，即
+`Fx Fy Fz Mx My Mz`。节点同时发布原始 U16 视图，便于切换到阵列触觉固件。
+
+ZQWL 的 CDC 应答帧在长度字节中填写实际载荷长度（例如 `0x20=32B`、
+`0x40=64B`），而主机请求使用 CAN FD DLC 编码；解析器同时兼容这两种形式。
+
+### 8.2 ROS 2 话题
+
+`dual_grippers.launch.py` 会默认在同一 CAN FD 适配器上轮询寄存器 `0x06`，
+不会启动第二个进程争用总线：
+
+| 话题 | 类型 | 说明 |
+|---|---|---|
+| `/left_gripper/tactile/a` | `dual_nero_gripper_ft_sensor_msgs/msg/SixAxisForce` | 左夹爪面 A |
+| `/left_gripper/tactile/b` | `dual_nero_gripper_ft_sensor_msgs/msg/SixAxisForce` | 左夹爪面 B |
+| `/right_gripper/tactile/a` | `dual_nero_gripper_ft_sensor_msgs/msg/SixAxisForce` | 右夹爪面 A |
+| `/right_gripper/tactile/b` | `dual_nero_gripper_ft_sensor_msgs/msg/SixAxisForce` | 右夹爪面 B |
+| `/<side>_gripper/tactile/{a,b}/raw` | `std_msgs/msg/UInt16MultiArray` | 原始 U16 视图 |
+
+可用 `publish_tactile:=false` 关闭触觉轮询，或用 `tactile_rate:=1000.0`
+修改频率；CAN FD 裸轮询实测约 1012 Hz，ROS 双话题实测约 870 Hz。
+
+### 8.3 直接检查
+
+先停止占用同一 ZQWL/SocketCAN 适配器的 ROS 节点，再运行只读工具：
 
 ```bash
 cd /home/work/nero_duo_arm
 
-# 夹爪状态/开合/位置(官方 SDK,460800)
-./deployment/scripts/gripper_rs485.py status
-./deployment/scripts/gripper_rs485.py open
-./deployment/scripts/gripper_rs485.py close
-./deployment/scripts/gripper_rs485.py position --target 500
+# ZQWL CAN FD
+./deployment/scripts/gripper_ft_canfd.py right --rate 20
+./deployment/scripts/gripper_ft_canfd.py left --rate 20
 
-# 两片六维力实时读数(直连 EE55 寄存器,不依赖 SDK)
-./deployment/scripts/gripper_ft_rs485.py --rate 50
-
-# 串口总线探测(Modbus + FT SN + EE55 寄存器 + SDK)
-./deployment/scripts/probe_rs485_bus.py /dev/ttyUSB6 --baud 460800
+# SocketCAN（接口必须已配置为 CAN FD 1M/5M）
+./deployment/scripts/gripper_ft_canfd.py right \
+  --transport socketcan --interface can1 --rate 20
 ```
 
-ROS 2 力传感器节点见 `docs/18_gripper_ft_sensor.md` 第 10 节。
+### 8.4 旧 RS485 兼容
 
-### 8.4 注意事项
-
-- `create_hand_by_rs485()` 在 SDK 层固定 460800,传其它值会直接报
-  `omnipicker_3 uses a fixed baud rate of 460800`;
-- 要提高频率到 1000 Hz,需要把固件 `uart_baudrate` 提到 921600 并重启,
-  同时把 FTDI `latency_timer` 设为 1 ms(见 doc 18 第 10.3 节);
-- 改波特率后 SDK 工厂方法无法使用,需走 `EE55` 原始帧;
-- RS485 与 CAN FD 不要同时接:同一台夹爪只有一个通信模式生效。
+旧的 `gripper_rs485.py`、`gripper_ft_rs485.py` 和
+`dual_nero_gripper_ft_sensor/gripper_ft_rs485_node.py` 仍保留，仅用于旧硬件
+或故障对照。CAN FD 与 RS485 不要同时接；同一台 OP3 只有一个通信模式生效。
 

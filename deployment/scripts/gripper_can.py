@@ -26,8 +26,10 @@ from dual_nero_control.omnipicker_gripper import (  # noqa: E402
     control_frame,
     decode_position_query,
     decode_status,
+    position_command_frame,
     position_from_can,
     position_query_frame,
+    stroke_command_frame,
 )
 from dual_nero_control.zqwl_canfd import (  # noqa: E402
     DEFAULT_SERIAL_BAUD,
@@ -50,6 +52,8 @@ DEFAULT_FORCE = 100
 DEFAULT_ACCELERATION = 100
 DEFAULT_DECELERATION = 100
 DEFAULT_TOLERANCE = 8
+DEFAULT_STROKE_SPEED_RPM = 100
+DEFAULT_STROKE_CURRENT_MA = 500
 
 
 def _ensure_dialout_group() -> None:
@@ -99,10 +103,19 @@ def _parse_args() -> argparse.Namespace:
         description='Direct OmniPicker 3 CAN-FD control.')
     parser.add_argument('side', choices=('left', 'right'))
     parser.add_argument(
-        'action', choices=('open', 'close', 'position', 'status'))
+        'action', choices=('open', 'close', 'position', 'stroke', 'status'))
     parser.add_argument(
         '--target', type=int, default=None,
         help='ROS raw position for action=position (0=open, 1000=closed)')
+    parser.add_argument(
+        '--target-mm', type=float, default=None,
+        help='stroke target in mm for action=stroke')
+    parser.add_argument(
+        '--speed-rpm', type=int, default=DEFAULT_STROKE_SPEED_RPM,
+        help='stroke-mode speed in rpm (0..5000)')
+    parser.add_argument(
+        '--current-ma', type=int, default=DEFAULT_STROKE_CURRENT_MA,
+        help='stroke-mode current limit in mA (0..3500)')
     parser.add_argument(
         '--transport', choices=('zqwl', 'socketcan'), default='zqwl')
     parser.add_argument('--port', default=None, help='ZQWL serial device')
@@ -164,16 +177,24 @@ def _wait_for_position(
         if can_fd:
             transport.send(position_query_frame(
                 device_id=device_id, brs=brs))
-        transport.send(control_frame(
-            target,
-            speed_percent=speed,
-            force_percent=force,
-            acceleration_percent=acceleration,
-            deceleration_percent=deceleration,
-            device_id=device_id,
-            fd=can_fd,
-            brs=brs,
-        ))
+        if can_fd:
+            transport.send(position_command_frame(
+                target,
+                device_id=device_id,
+                fd=True,
+                brs=brs,
+            ))
+        else:
+            transport.send(control_frame(
+                target,
+                speed_percent=speed,
+                force_percent=force,
+                acceleration_percent=acceleration,
+                deceleration_percent=deceleration,
+                device_id=device_id,
+                fd=can_fd,
+                brs=brs,
+            ))
         for frame in transport.receive(0.03):
             queried = decode_position_query(frame, device_id)
             if queried is not None:
@@ -205,6 +226,37 @@ def _wait_for_position(
                 return closing, last_position, status
         time.sleep(0.02)
     return False, last_position, last_status
+
+
+def _wait_for_stable_position(
+        transport,
+        device_id: int,
+        brs: bool,
+        timeout: float,
+        stable_sec: float = 1.0) -> tuple[bool, int | None]:
+    deadline = time.monotonic() + timeout
+    last_position = None
+    stable_since = None
+    while time.monotonic() < deadline:
+        transport.send(position_query_frame(
+            device_id=device_id, brs=brs))
+        found = None
+        for frame in transport.receive(0.05):
+            found = decode_position_query(frame, device_id)
+            if found is not None:
+                break
+        if found is not None:
+            position = int(round(
+                (1.0 - min(1.0, max(0.0, found / 4095.0))) * 1000))
+            if position != last_position:
+                print(f'position={position} raw={found}', flush=True)
+                last_position = position
+                stable_since = time.monotonic()
+            elif stable_since is not None and (
+                    time.monotonic() - stable_since >= stable_sec):
+                return True, last_position
+        time.sleep(0.02)
+    return False, last_position
 
 
 def main() -> int:
@@ -243,6 +295,14 @@ def main() -> int:
             print('error: action=position requires --target', file=sys.stderr)
             return 2
         target = max(0, min(1000, args.target))
+    elif args.action == 'stroke':
+        if args.target_mm is None:
+            print('error: action=stroke requires --target-mm', file=sys.stderr)
+            return 2
+        if not -5.0 <= args.target_mm <= 112.0:
+            print('error: --target-mm must be -5.0..112.0', file=sys.stderr)
+            return 2
+        target = args.target_mm
     elif args.action == 'status':
         target = None
     else:
@@ -279,7 +339,7 @@ def main() -> int:
             if not can_fd:
                 print(
                     'error: status query requires CAN-FD; the read-only OP3 '
-                    'position request is an extended 64-byte frame',
+                    'position request is an extended register frame',
                     file=sys.stderr)
                 return 2
             deadline = time.monotonic() + min(args.timeout, 2.0)
@@ -299,6 +359,30 @@ def main() -> int:
                         flush=True)
                     return 0
             print('error: no read-only position response', file=sys.stderr)
+            return 1
+        if args.action == 'stroke':
+            if not can_fd:
+                print('error: stroke mode requires CAN-FD', file=sys.stderr)
+                return 2
+            transport.send(stroke_command_frame(
+                float(target),
+                speed_rpm=args.speed_rpm,
+                current_ma=args.current_ma,
+                device_id=device_id,
+                fd=True,
+                brs=brs,
+            ))
+            stable, final = _wait_for_stable_position(
+                transport, device_id, brs, args.timeout)
+            if stable:
+                print(
+                    f'ok: stroke={target:.2f}mm speed_rpm={args.speed_rpm} '
+                    f'current_ma={args.current_ma} position={final}',
+                    flush=True)
+                return 0
+            print(
+                f'error: stroke did not stabilize, position={final}',
+                file=sys.stderr)
             return 1
         reached, final, status = _wait_for_position(
             transport, device_id, target, speed, force,

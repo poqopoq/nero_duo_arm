@@ -1,5 +1,10 @@
 # dual_nero_gripper_ft_sensor
 
+> **当前硬件**：夹爪和两片指尖传感器已切回 OP3 CAN FD。现场的 CAN FD
+> 触觉读取已集成在 `dual_nero_control` 的 `left/right_gripper_node` 中，
+> 默认发布 `/<side>_gripper/tactile/{a,b}`。本包保留的 UART/RS485 节点仅用于
+> 旧硬件和协议诊断，不要与同一 CAN FD 夹爪节点同时运行。
+
 夹爪六维力/力矩传感器 UART TTL 接口。节点解析精一微感 V0.1.0 的
 `AA 55` 协议帧，将 6 个 little-endian `float` 读数发布为
 `dual_nero_gripper_ft_sensor_msgs/msg/SixAxisForce`，并提供自动上传、设备

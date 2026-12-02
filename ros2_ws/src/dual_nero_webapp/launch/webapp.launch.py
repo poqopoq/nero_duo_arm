@@ -177,6 +177,9 @@ def generate_launch_description():
             'position_tolerance': LaunchConfiguration(
                 'gripper_position_tolerance'),
             'command_max': LaunchConfiguration('gripper_command_max'),
+            'publish_tactile': LaunchConfiguration(
+                'gripper_publish_tactile'),
+            'tactile_rate': LaunchConfiguration('gripper_tactile_rate'),
         }.items(),
     )
 
@@ -275,6 +278,12 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'gripper_command_max', default_value='1000',
             description='Maximum closing command; 0 is open and 1000 is closed.'),
+        DeclareLaunchArgument(
+            'gripper_publish_tactile', default_value='true',
+            description='Publish both OP3 fingertip sensors over CAN FD.'),
+        DeclareLaunchArgument(
+            'gripper_tactile_rate', default_value='1000.0',
+            description='Fingertip sensor polling rate in Hz.'),
         DeclareLaunchArgument(
             'left_gripper_can_interface', default_value='can0',
             description='SocketCAN interface for the left OP3.'),

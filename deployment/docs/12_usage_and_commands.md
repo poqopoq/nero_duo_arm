@@ -228,6 +228,8 @@ ros2 launch dual_nero_webapp webapp.launch.py
 | `gripper_transport` | `zqwl` | `zqwl` 或 `socketcan` |
 | `gripper_can_interface` | `can1` | SocketCAN 模式下右夹爪接口 |
 | `gripper_can_fd` / `gripper_brs` | `true` / `true` | OP3 CAN FD 与 5Mbps 数据相位 |
+| `gripper_publish_tactile` | `true` | 在夹爪 CAN FD 总线上轮询两片指尖传感器 |
+| `gripper_tactile_rate` | `1000.0` | 指尖传感器轮询频率 Hz |
 | `gripper_speed_percent` | `50` | OP3 Vel 字节 `1..100%` |
 | `gripper_torque_percent` | `100` | OP3 Force 字节 `1..100%`，不是 N/Nm 反馈 |
 | `gripper_command_max` | `1000` | 闭合命令上限；`0` 张开 |
@@ -666,22 +668,20 @@ TCP 结果必须同步到驱动 `tcp_offset` 和 URDF `*_tcp_x/y/z`，否则驱�
 `tcp_pose`、MoveIt `*_tcp_link` 和 VLA 动作坐标会互相不一致。详见
 `17_omnipicker3_canfd.md`。更换为 OP3 后必须重新测量 120 mm 行程和 TCP；旧 CTAG 的采集流程见 `17_gripper_can_diagnostics.md`。
 
-夹爪六维力传感器：
+夹爪指尖传感器（CAN FD，随夹爪驱动启动）：
 
 ```bash
-ros2 launch dual_nero_gripper_ft_sensor gripper_ft.launch.py \
-  serial_port:=/dev/ttyUSB0 baud_rate:=921600
-ros2 topic echo /gripper_ft/data
-ros2 topic hz /gripper_ft/data
-ros2 service call /gripper_ft_node/get_version std_srvs/srv/Trigger "{}"
+ros2 launch dual_nero_control dual_grippers.launch.py \
+  publish_tactile:=true tactile_rate:=1000.0
+ros2 topic echo /right_gripper/tactile/a
+ros2 topic hz /right_gripper/tactile/a
+ros2 topic echo /right_gripper/tactile/b
 
-# 先停止占用串口的 ROS 节点，再直接监测 1 kHz 帧率和触摸响应
+# 先停止占用同一 CAN FD 适配器的 ROS 节点，再直接读寄存器 0x06
 cd /home/work/nero_duo_arm
-/usr/bin/python3 deployment/scripts/monitor_gripper_ft_sensors.py \
-  /dev/ttyUSB1 /dev/ttyUSB3 /dev/ttyUSB4 --duration 30
-# 先停止节点，再扫描串口与传感器 SN 的对应关系
-sg dialout -c '/usr/bin/python3 \
-  deployment/scripts/identify_gripper_ft_sensors.py'
+./deployment/scripts/gripper_ft_canfd.py right --rate 20
+./deployment/scripts/gripper_ft_canfd.py right \
+  --transport socketcan --interface can1 --rate 20
 ```
 
 ## 10. UMI 与 VLA
@@ -690,7 +690,7 @@ sg dialout -c '/usr/bin/python3 \
 - 拖动示教、直接录 LeRobot、增广和训练：`22_drag_teach_lerobot.md`
 - 单臂/双臂 VLA bridge、policy server、robot client：`05_vla_pipeline.md`
 - OmniPicker 3 协议、CAN FD 配置、只读启动和验收：`17_omnipicker3_canfd.md`
-- 夹爪六维力传感器与 ROS 2 接口：`18_gripper_ft_sensor.md`
+- 夹爪指尖传感器、CAN FD 寄存器与 ROS 2 接口：`18_gripper_ft_sensor.md`
 
 ## 11. 常见问题
 

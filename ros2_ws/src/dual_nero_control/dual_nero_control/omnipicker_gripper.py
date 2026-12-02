@@ -32,6 +32,28 @@ DEFAULT_BITRATE = 1_000_000
 DEFAULT_DATA_BITRATE = 5_000_000
 POSITION_QUERY_BASE_ID = 0x01130100
 
+# OmniPicker register protocol, also used by the two on-gripper tactile
+# sensors.  The 29-bit CAN identifier is built from product, register, sub
+# register, read/write bit and device id.  A data query is one byte: 0 reads
+# the current raw frame, 1/2 request sensor metadata.
+PRODUCT_ID = 0x01
+REG_POSITION = 0x13
+SUB_POSITION = 0x01
+REG_MIX = 0x14
+SUB_MIX = 0x00
+MIX_MODE_STROKE = 0x05
+REG_TACTILE = 0x06
+TACTILE_QUERY_DATA = 0x00
+TACTILE_QUERY_COUNT = 0x01
+TACTILE_QUERY_POINTS = 0x02
+TACTILE_QUERY_LENGTH = 0x03
+TACTILE_QUERY_FRAMES = 0x04
+TACTILE_SUB_ALL = 0x00
+TACTILE_SUB_FACE_A = 0x01
+TACTILE_SUB_FACE_B = 0x02
+TACTILE_FACE_DATA_LEN = 24
+TACTILE_ALL_DATA_LEN = 2 * TACTILE_FACE_DATA_LEN
+
 FAULT_NONE = 0
 FAULT_OVERHEAT = 1
 FAULT_OVERSPEED = 2
@@ -97,6 +119,24 @@ class OmniPickerStatus:
         return STATE_NAMES.get(self.state_code, f'unknown ({self.state_code})')
 
 
+@dataclass(frozen=True)
+class OmniPickerTactileSample:
+    """One raw dual-face tactile frame.
+
+    The OP3 register reply starts with ``total_frames, frame_index`` and then
+    carries 24 bytes per face.  The deployed six-axis firmware encodes each
+    face as six little-endian float values.  Raw bytes are retained so a U16
+    tactile firmware can be consumed without losing the sample.
+    """
+
+    total_frames: int
+    frame_index: int
+    face_a: tuple[float, ...]
+    face_b: tuple[float, ...]
+    raw_face_a: bytes
+    raw_face_b: bytes
+
+
 def _percent_byte(percent: int) -> int:
     if not 0 <= percent <= 100:
         raise ValueError('percent must be 0..100')
@@ -128,6 +168,24 @@ def position_from_can(
     return int(round(position_min + ratio * (position_max - position_min)))
 
 
+def register_can_id(
+        device_id: int,
+        reg: int,
+        sub: int,
+        write: bool = False) -> int:
+    """Build the OP3 29-bit CAN register identifier."""
+    if not 1 <= device_id <= 0x7F:
+        raise ValueError('device_id must be 1..0x7F')
+    if not 0 <= reg <= 0xFF:
+        raise ValueError('register must be 0..0xFF')
+    if not 0 <= sub <= 0x1F:
+        raise ValueError('sub register must be 0..0x1F')
+    std_id = ((sub & 0x1F) << 6) | ((reg >> 2) & 0x3F)
+    ext_id = (((reg & 0x03) << 16) | (PRODUCT_ID << 8)
+              | ((1 if write else 0) << 7) | device_id)
+    return (std_id << 18) | ext_id
+
+
 def control_frame(
         position: int,
         speed_percent: int = 50,
@@ -140,7 +198,7 @@ def control_frame(
         brs: bool = True,
         position_min: int = POSITION_MIN,
         position_max: int = POSITION_MAX) -> CanFrame:
-    """Build the documented OP3 downstream frame."""
+    """Build the legacy simplified OP3 downstream frame."""
     if not 1 <= device_id <= 0x7FF:
         raise ValueError('device_id must be 1..0x7FF')
     if brs and not fd:
@@ -165,21 +223,176 @@ def control_frame(
     )
 
 
+def position_command_frame(
+        position: int,
+        device_id: int = 1,
+        channel: int = 0,
+        fd: bool = True,
+        brs: bool = True,
+        position_min: int = POSITION_MIN,
+        position_max: int = POSITION_MAX) -> CanFrame:
+    """Build the official OP3 0x13/0x01 position-register write."""
+    if not 1 <= device_id <= 0x7F:
+        raise ValueError('device_id must be 1..0x7F')
+    if brs and not fd:
+        raise ValueError('BRS requires a CAN-FD frame')
+    if position_max <= position_min:
+        raise ValueError('position_max must be greater than position_min')
+    ratio = (float(position) - position_min) / (position_max - position_min)
+    ratio = min(1.0, max(0.0, ratio))
+    wire_position = int(round((1.0 - ratio) * 4095.0))
+    return CanFrame(
+        channel=channel,
+        can_id=register_can_id(
+            device_id, REG_POSITION, SUB_POSITION, write=True),
+        data=struct.pack('<h', wire_position),
+        extended=True,
+        fd=fd,
+        brs=brs,
+    )
+
+
+def stroke_command_frame(
+        stroke_mm: float,
+        speed_rpm: int = 3000,
+        current_ma: int = 3000,
+        device_id: int = 1,
+        channel: int = 0,
+        fd: bool = True,
+        brs: bool = True) -> CanFrame:
+    """Build the OP3 0x14 stroke command with speed and current limits."""
+    if not 1 <= device_id <= 0x7F:
+        raise ValueError('device_id must be 1..0x7F')
+    if brs and not fd:
+        raise ValueError('BRS requires a CAN-FD frame')
+    stroke_units = int(round(float(stroke_mm) * 100.0))
+    if not -500 <= stroke_units <= 11200:
+        raise ValueError('stroke_mm must be -5.00..112.00')
+    if not 0 <= int(speed_rpm) <= 5000:
+        raise ValueError('speed_rpm must be 0..5000')
+    if not 0 <= int(current_ma) <= 3500:
+        raise ValueError('current_ma must be 0..3500')
+    mode_head = MIX_MODE_STROKE << 5
+    data = bytes((mode_head,)) + struct.pack(
+        '<hhh', stroke_units, int(speed_rpm), int(current_ma))
+    return CanFrame(
+        channel=channel,
+        can_id=register_can_id(device_id, REG_MIX, SUB_MIX, write=True),
+        data=data,
+        extended=True,
+        fd=fd,
+        brs=brs,
+    )
+
+
 def position_query_frame(
         device_id: int = 1,
         channel: int = 0,
         brs: bool = True) -> CanFrame:
-    """Build the read-only 0x24 position query used by the OP3 SDK."""
+    """Build the read-only 0x13/0x01 position-register request."""
     if not 1 <= device_id <= 0x7FF:
         raise ValueError('device_id must be 1..0x7FF')
     return CanFrame(
         channel=channel,
         can_id=POSITION_QUERY_BASE_ID | device_id,
-        data=bytes(64),
+        # CFEF-RAP read requests use a two-byte register payload.  The older
+        # 64-byte request is not answered by the current OP3 firmware.
+        data=bytes(2),
         extended=True,
         fd=True,
         brs=brs,
     )
+
+
+def tactile_query_frame(
+        device_id: int = 1,
+        query: int = TACTILE_QUERY_DATA,
+        sub: int = TACTILE_SUB_ALL,
+        channel: int = 0,
+        fd: bool = True,
+        brs: bool = True) -> CanFrame:
+    """Build a read-only OP3 tactile-register request."""
+    if not 0 <= query <= 0xFF:
+        raise ValueError('tactile query must be a byte')
+    if brs and not fd:
+        raise ValueError('BRS requires a CAN-FD frame')
+    return CanFrame(
+        channel=channel,
+        can_id=register_can_id(device_id, REG_TACTILE, sub),
+        data=bytes((query,)),
+        extended=True,
+        fd=fd,
+        brs=brs,
+    )
+
+
+def _tactile_sub(frame: CanFrame, device_id: int) -> int | None:
+    """Return the tactile sub-register for a matching reply frame."""
+    if not frame.extended:
+        return None
+    for sub in (TACTILE_SUB_ALL, TACTILE_SUB_FACE_A, TACTILE_SUB_FACE_B):
+        if frame.can_id == register_can_id(device_id, REG_TACTILE, sub):
+            return sub
+    return None
+
+
+def decode_tactile_count(
+        frame: CanFrame,
+        device_id: int = 1) -> int | None:
+    """Decode the sensor-count reply to query ``0x01``."""
+    if _tactile_sub(frame, device_id) is None or len(frame.data) < 1:
+        return None
+    return int(frame.data[0])
+
+
+def decode_tactile_sample(
+        frame: CanFrame,
+        device_id: int = 1) -> OmniPickerTactileSample | None:
+    """Decode a query-``0x00`` dual-face tactile reply.
+
+    Both the combined ``sub=0`` reply and individual face replies are accepted.
+    Individual face replies contain one 24-byte face; the other face is left
+    empty so callers can merge consecutive samples if needed.
+    """
+    sub = _tactile_sub(frame, device_id)
+    if sub is None or len(frame.data) < 2 + TACTILE_FACE_DATA_LEN:
+        return None
+    total_frames = int(frame.data[0])
+    frame_index = int(frame.data[1])
+    payload = bytes(frame.data[2:])
+    if sub == TACTILE_SUB_FACE_A:
+        raw_a = payload[:TACTILE_FACE_DATA_LEN]
+        raw_b = b''
+    elif sub == TACTILE_SUB_FACE_B:
+        raw_a = b''
+        raw_b = payload[:TACTILE_FACE_DATA_LEN]
+    else:
+        if len(payload) < TACTILE_ALL_DATA_LEN:
+            return None
+        raw_a = payload[:TACTILE_FACE_DATA_LEN]
+        raw_b = payload[
+            TACTILE_FACE_DATA_LEN:TACTILE_ALL_DATA_LEN]
+
+    def decode_face(raw: bytes) -> tuple[float, ...]:
+        if len(raw) != TACTILE_FACE_DATA_LEN:
+            return ()
+        return struct.unpack('<6f', raw)
+
+    return OmniPickerTactileSample(
+        total_frames=total_frames,
+        frame_index=frame_index,
+        face_a=decode_face(raw_a),
+        face_b=decode_face(raw_b),
+        raw_face_a=raw_a,
+        raw_face_b=raw_b,
+    )
+
+
+def tactile_raw_u16(raw: bytes) -> tuple[int, ...]:
+    """Interpret one tactile face payload as little-endian U16 samples."""
+    if len(raw) % 2:
+        raw = raw[:-1]
+    return struct.unpack(f'<{len(raw) // 2}H', raw) if raw else ()
 
 
 def decode_position_query(

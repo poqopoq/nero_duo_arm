@@ -29,6 +29,8 @@ def generate_launch_description():
         'motion_deceleration_percent')
     position_tolerance = LaunchConfiguration('position_tolerance')
     command_max = LaunchConfiguration('command_max')
+    publish_tactile = LaunchConfiguration('publish_tactile')
+    tactile_rate = LaunchConfiguration('tactile_rate')
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -82,6 +84,12 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'command_max', default_value='1000',
             description='Maximum closing command; 0 is open and 1000 is closed'),
+        DeclareLaunchArgument(
+            'publish_tactile', default_value='true',
+            description='Read OP3 register 0x06 and publish fingertip data'),
+        DeclareLaunchArgument(
+            'tactile_rate', default_value='1000.0',
+            description='Tactile register polling rate in Hz'),
         Node(
             package='dual_nero_control',
             executable='left_gripper_node',
@@ -101,6 +109,16 @@ def generate_launch_description():
                 'data_bitrate': 5_000_000,
                 'parallel_gripper_width_mm': 120.0,
                 'feedback_rate': 20.0,
+                'publish_tactile': ParameterValue(
+                    publish_tactile, value_type=bool),
+                'tactile_rate': ParameterValue(
+                    tactile_rate, value_type=float),
+                'tactile_topic_face_a': '/left_gripper/tactile/a',
+                'tactile_topic_face_b': '/left_gripper/tactile/b',
+                'tactile_raw_topic_face_a': '/left_gripper/tactile/a/raw',
+                'tactile_raw_topic_face_b': '/left_gripper/tactile/b/raw',
+                'tactile_frame_id_face_a': 'left_gripper_tactile_a',
+                'tactile_frame_id_face_b': 'left_gripper_tactile_b',
                 'position_tolerance': ParameterValue(
                     position_tolerance, value_type=int),
                 'command_max': ParameterValue(command_max, value_type=int),

@@ -15,8 +15,8 @@ NERO control host: /home/work
 策略契约是 `right7 + left7 + right_gripper_width + left_gripper_width`，共
 16 维；30 Hz；`chunk_size/n_action_steps = 50`；左腕图像在控制机插件侧置黑。
 
-本现场只安装右夹爪，右夹爪走 RS485（`460800@8N1`，FTDI
-`BH00URZP -> /dev/ttyUSB6`）。因此 bridge 按“左侧固定 `0.09 m`、不发布左侧
+本现场只安装右夹爪，右夹爪和指尖传感器走 CAN FD（ZQWL 1M/5M BRS，
+右侧适配器 `6A649697220A`）。因此 bridge 按“左侧固定 `0.09 m`、不发布左侧
 夹爪命令、右侧要求真实反馈”的显式模式运行。训练数据中左臂 7 关节和左夹爪宽度
 本来就是常量，不能把该模式误认为左右夹爪都已连接。
 
@@ -130,12 +130,12 @@ PY
 cd /home/work/nero_duo_arm
 source /opt/ros/humble/setup.bash
 
-# 此时不能有 ROS 夹爪节点占用 ttyUSB6
-fuser -v /dev/ttyUSB6 2>&1 || true
-/usr/bin/python3 deployment/scripts/gripper_rs485.py open
+# 此时不能有 ROS 夹爪节点占用右侧 ZQWL 适配器
+fuser -v /dev/serial/by-id/usb-ZQWL-CANFD_ZQWL-CANFD_6A649697220A-if00 2>&1 || true
+/usr/bin/python3 deployment/scripts/gripper.sh right open
 
 JOINT16_GRIPPER_MOTION=false \
-JOINT16_GRIPPER_BACKEND=rs485 \
+JOINT16_GRIPPER_BACKEND=canfd \
 JOINT16_LEFT_GRIPPER_PRESENT=false \
 ./deployment/scripts/joint16_start_local.sh
 ./deployment/scripts/joint16_move_home.sh
@@ -307,7 +307,7 @@ Using configured robot reset position (16 keys)
 
 然后在该 rollout 终端按 `Ctrl-C` 退出，并停止 stream bridge 终端。
 
-## 5. 控制机：右侧 RS485 夹爪可动的瓶子运行
+## 5. 控制机：右侧 CAN FD 夹爪可动的瓶子运行
 
 先清掉上一轮本地进程，避免夹爪节点仍处于只读模式：
 
@@ -324,13 +324,13 @@ pkill -f '[m]oveit_execution.launch.py' || true
 sleep 2
 ```
 
-用右侧 RS485 可动夹爪重新启动整套本地节点：
+用右侧 CAN FD 可动夹爪重新启动整套本地节点：
 
 ```bash
 cd /home/work/nero_duo_arm
 source /opt/ros/humble/setup.bash
 JOINT16_GRIPPER_MOTION=true \
-JOINT16_GRIPPER_BACKEND=rs485 \
+JOINT16_GRIPPER_BACKEND=canfd \
 JOINT16_LEFT_GRIPPER_PRESENT=false \
 ./deployment/scripts/joint16_start_local.sh
 ./deployment/scripts/joint16_move_home.sh
@@ -339,7 +339,8 @@ JOINT16_LEFT_GRIPPER_PRESENT=false \
 这组参数会同时设置：
 
 ```text
-右侧夹爪节点: transport=rs485, allow_motion=true, enable_motor=true
+右侧夹爪节点: transport=zqwl, can_fd=true, brs=true, allow_motion=true,
+              enable_motor=true, publish_tactile=true
 左侧夹爪节点: 不启动
 bridge:       gripper_enabled=true, allow_gripper_motion=true,
               left_gripper_present=false, left_gripper_hold_width_m=0.09
@@ -431,8 +432,8 @@ GPU 端 policy server 终端按 `Ctrl-C`；SSH 隧道会随该终端关闭。
   执行第 1 步并确认 `left_wrist_0_rgb` 拼写。
 - `local 7447 not listening`：policy server 或 SSH 隧道没有启动，先回到第 0 步。
 - `no right gripper width feedback received`：右夹爪没有回传。
-  `can_connected=true` 只表示 USB-RS485 适配器打开；检查夹爪 24 V、RS485
-  A/B 线、设备 ID `1` 和 FTDI 端口，直到 `check_gripper_feedback.py --sides
+  `can_connected=true` 只表示 ZQWL CAN FD 适配器打开；检查夹爪 24 V、CAN_H/CAN_L、
+  终端电阻、设备 ID `1` 和 1M/5M 配置，直到 `check_gripper_feedback.py --sides
   right` 返回 OK。
 - `camera image 'right_wrist_0_rgb' is stale`：右腕 D405 掉线。检查
   `rs-enumerate-devices -s` 是否列出 `261122272091`，清理残留 `probe_camera`，

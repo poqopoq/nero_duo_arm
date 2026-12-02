@@ -300,6 +300,23 @@ class FrameParserTest(unittest.TestCase):
                 self.assertEqual(
                     self._parse(encode_can_frame(frame)), [frame])
 
+    def test_device_fd_response_uses_actual_length(self) -> None:
+        for length in (32, 64):
+            payload = bytes(range(length))
+            can_id = 0x80060101
+            encoded = (
+                bytes((0x5A, length, 0x05))
+                + can_id.to_bytes(4, 'big')
+                + payload
+                + bytes((0xA5,))
+            )
+            with self.subTest(length=length):
+                messages = self._parse(encoded)
+                self.assertEqual(len(messages), 1)
+                self.assertEqual(messages[0].can_id, 0x00060101)
+                self.assertEqual(messages[0].data, payload)
+                self.assertTrue(messages[0].fd)
+
     def test_remote_frame_round_trip(self) -> None:
         frame = CanFrame(channel=0, can_id=0x456, data=b'', remote=True)
         self.assertEqual(self._parse(encode_can_frame(frame)), [frame])

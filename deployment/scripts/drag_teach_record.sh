@@ -80,7 +80,8 @@ if status.get('state_ready') is False:
         f'bridge state is not ready: {detail}\n'
         'If only the right gripper is installed, restart the bridge with '
         'left_gripper_present:=false and verify /right_gripper/width. '
-        'RS485 hardware must use transport=rs485 and serial_baudrate=460800.')
+        'CAN-FD hardware must use transport=zqwl or socketcan with '
+        'can_fd:=true and brs:=true.')
 print(
     "bridge ok: schema=joint16 dry_run=true "
     f"state_ready={status.get('state_ready')}"
