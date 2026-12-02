@@ -18,7 +18,6 @@
 │   ├── dual_nero_calibration/
 │   └── dual_nero_webapp/
 ├── dependencies/pyAgxArm/        # 官方 Python SDK
-├── references/cc_agx_arm_ros/    # 参考仓库
 └── deployment/                   # 文档、配置、验收脚本
 ```
 

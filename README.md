@@ -16,7 +16,6 @@ ros2_ws/src/
   dual_nero_webapp/            # browser joint and camera dashboard
 
 dependencies/pyAgxArm/         # official AgileX Python SDK submodule
-references/cc_agx_arm_ros/     # CloudChef dual-arm reference submodule
 deployment/                    # handoff docs, scripts, support pose
 ```
 

@@ -7,7 +7,3 @@
 	path = dependencies/pyAgxArm
 	url = https://github.com/agilexrobotics/pyAgxArm.git
 	branch = master
-[submodule "references/cc_agx_arm_ros"]
-	path = references/cc_agx_arm_ros
-	url = https://github.com/CloudChef-Inc/cc_agx_arm_ros.git
-	branch = ros2

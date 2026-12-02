@@ -85,19 +85,12 @@ ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
   -L 7447:127.0.0.1:7447 zhiyuan@10.10.6.11
 ```
 
-## 1. 控制机：安装并验证 `zero_camera_keys` 插件
+## 1. 控制机：安装并验证 `zero_camera_keys` 支持
+
+该能力已内置在仓库的 `lerobot_robot_nero` 中，无需再应用历史补丁。
 
 ```bash
 cd /home/work/nero_duo_arm
-
-if git apply --check zero_camera_keys.patch 2>/dev/null; then
-  git apply zero_camera_keys.patch
-fi
-git diff -- lerobot_robot_nero/lerobot_robot_nero/bimanual.py \
-  lerobot_robot_nero/lerobot_robot_nero/config_bimanual.py | grep -q zero_camera_keys || {
-  echo "zero_camera_keys 补丁未生效" >&2
-  exit 1
-}
 
 source /opt/ros/humble/setup.bash
 env -u PYTHONPATH -u AMENT_PREFIX_PATH -u CMAKE_PREFIX_PATH -u LD_LIBRARY_PATH \
