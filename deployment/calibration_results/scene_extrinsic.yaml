@@ -1,0 +1,23 @@
+extrinsic:
+  name: scene
+  parent_frame: world
+  child_frame: camera_scene_link
+  translation:
+  - 0.9058433787505693
+  - 0.3848444648539455
+  - 0.7299857439009836
+  quaternion_xyzw:
+  - -0.3639021729493006
+  - -0.08679126819911771
+  - 0.8727435094582722
+  - -0.3136259730724241
+  rpy_rad:
+  - 0.10620479049175277
+  - 0.7609731748192239
+  - -2.4091081816319373
+  samples: 60
+  translation_rms_m: 0.002634159705508791
+  rotation_rms_deg: 0.4562627118847565
+  generated_at: 2026-12-07T11:33:32+0800
+  status: PASS
+  failed_checks: []
