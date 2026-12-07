@@ -1,7 +1,25 @@
+from typing import List
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.substitution import Substitution
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+class _FloatListSubstitution(Substitution):
+    """Convert comma-separated CLI values to a YAML float list."""
+
+    def __init__(self, value):
+        super().__init__()
+        self._value = value
+
+    def perform(self, context):
+        text = self._value.perform(context).strip()
+        if text.startswith('[') and text.endswith(']'):
+            return text
+        return '[' + text + ']'
 
 
 def generate_launch_description():
@@ -17,8 +35,30 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'right_control_command_topic',
             default_value='/right/control/joint_states'),
-        DeclareLaunchArgument('stream_command_rate_hz', default_value='50.0'),
+        DeclareLaunchArgument('stream_command_rate_hz', default_value='150.0'),
         DeclareLaunchArgument('stream_feedback_timeout_sec', default_value='0.75'),
+        DeclareLaunchArgument('gripper_feedback_timeout_sec', default_value='1.5'),
+        DeclareLaunchArgument('reference_shaper_enabled', default_value='true'),
+        DeclareLaunchArgument(
+            'reference_velocity_limits',
+            default_value='0.6,0.6,0.6,0.6,0.6,0.6,0.6'),
+        DeclareLaunchArgument(
+            'reference_acceleration_limits',
+            default_value='1.0,1.0,1.0,1.0,1.0,1.0,1.0'),
+        DeclareLaunchArgument(
+            'reference_jerk_limits',
+            default_value='40.0,40.0,40.0,40.0,40.0,40.0,40.0'),
+        DeclareLaunchArgument('reference_position_gain', default_value='20.0'),
+        DeclareLaunchArgument('reference_blend_sec', default_value='0.02'),
+        DeclareLaunchArgument('tracking_error_slow_rad', default_value='0.10'),
+        DeclareLaunchArgument('tracking_error_high_rad', default_value='0.35'),
+        DeclareLaunchArgument(
+            'tracking_error_min_velocity_scale', default_value='0.15'),
+        DeclareLaunchArgument(
+            'tracking_error_filter_tau_sec', default_value='0.10'),
+        DeclareLaunchArgument(
+            'reference_target_deadband_rad', default_value='0.001'),
+        DeclareLaunchArgument('action_stale_timeout_sec', default_value='0.25'),
         DeclareLaunchArgument('gripper_enabled', default_value='false'),
         DeclareLaunchArgument('allow_gripper_motion', default_value='false'),
         DeclareLaunchArgument(
@@ -29,7 +69,7 @@ def generate_launch_description():
             'left_gripper_command_topic', default_value='/left_gripper/position_cmd'),
         DeclareLaunchArgument(
             'right_gripper_command_topic', default_value='/right_gripper/position_cmd'),
-        DeclareLaunchArgument('gripper_max_m', default_value='0.09'),
+        DeclareLaunchArgument('gripper_max_m', default_value='0.12'),
         DeclareLaunchArgument('left_gripper_present', default_value='true'),
         DeclareLaunchArgument(
             'left_gripper_hold_width_m', default_value='0.09'),
@@ -89,6 +129,35 @@ def generate_launch_description():
                     'stream_command_rate_hz'),
                 'stream_feedback_timeout_sec': LaunchConfiguration(
                     'stream_feedback_timeout_sec'),
+                'gripper_feedback_timeout_sec': LaunchConfiguration(
+                    'gripper_feedback_timeout_sec'),
+                'reference_shaper_enabled': LaunchConfiguration(
+                    'reference_shaper_enabled'),
+                'reference_velocity_limits': ParameterValue(
+                    _FloatListSubstitution(LaunchConfiguration('reference_velocity_limits')),
+                    value_type=List[float]),
+                'reference_acceleration_limits': ParameterValue(
+                    _FloatListSubstitution(LaunchConfiguration('reference_acceleration_limits')),
+                    value_type=List[float]),
+                'reference_jerk_limits': ParameterValue(
+                    _FloatListSubstitution(LaunchConfiguration('reference_jerk_limits')),
+                    value_type=List[float]),
+                'reference_position_gain': LaunchConfiguration(
+                    'reference_position_gain'),
+                'reference_blend_sec': LaunchConfiguration(
+                    'reference_blend_sec'),
+                'tracking_error_slow_rad': LaunchConfiguration(
+                    'tracking_error_slow_rad'),
+                'tracking_error_high_rad': LaunchConfiguration(
+                    'tracking_error_high_rad'),
+                'tracking_error_min_velocity_scale': LaunchConfiguration(
+                    'tracking_error_min_velocity_scale'),
+                'tracking_error_filter_tau_sec': LaunchConfiguration(
+                    'tracking_error_filter_tau_sec'),
+                'reference_target_deadband_rad': LaunchConfiguration(
+                    'reference_target_deadband_rad'),
+                'action_stale_timeout_sec': LaunchConfiguration(
+                    'action_stale_timeout_sec'),
                 'gripper_enabled': LaunchConfiguration('gripper_enabled'),
                 'allow_gripper_motion': LaunchConfiguration(
                     'allow_gripper_motion'),

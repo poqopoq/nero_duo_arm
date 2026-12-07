@@ -89,7 +89,7 @@ PTY so the deployment wrapper sees a terminal. The state machine is
 `stopped → loading → idle → starting → running`, with `resetting`, `stopping`,
 and `fault` transitions.
 
-1. **Launch** starts `joint16_run_rollout.sh`, connects the bridge and policy
+1. **Launch** starts `joint16_run_nero_drag_rollout.sh`, connects the bridge and policy
    server, and stops at the interactive prompt. It never sends `/start`, so the
    robot does not move.
 2. **Run** sends `/start` and requires browser confirmation.

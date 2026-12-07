@@ -15,8 +15,12 @@ fail() {
 [[ -f "${ros_ws}/install/setup.bash" ]] || fail "ROS 工作区尚未编译: ${ros_ws}/install/setup.bash"
 [[ -x "${ros_ws}/install/dual_nero_webapp/lib/dual_nero_webapp/webapp_node" ]] \
   || fail "WebApp 尚未编译，先执行 colcon build --packages-select dual_nero_webapp"
-[[ -x "${repo_root}/deployment/scripts/joint16_run_rollout.sh" ]] \
-  || fail "rollout 脚本不可执行: ${repo_root}/deployment/scripts/joint16_run_rollout.sh"
+[[ -x "${repo_root}/deployment/scripts/joint16_run_nero_drag_rollout.sh" ]] \
+  || fail "rollout 脚本不可执行: ${repo_root}/deployment/scripts/joint16_run_nero_drag_rollout.sh"
+[[ -x "${repo_root}/deployment/scripts/robot_deploy.sh" ]] \
+  || fail "统一启动脚本不可执行: ${repo_root}/deployment/scripts/robot_deploy.sh"
+[[ -f "${repo_root}/deployment/config/robot_deploy.yaml" ]] \
+  || fail "统一部署配置不存在: ${repo_root}/deployment/config/robot_deploy.yaml"
 [[ -S /tmp/nero_bimanual_vla_bridge.sock ]] || echo "INFO: bridge socket 尚未启动"
 
 command -v tmux >/dev/null || fail "缺少 tmux"
@@ -60,4 +64,4 @@ fi
   || fail "离线 pipeline 测试失败，日志: /tmp/joint16_pipeline_check.log"
 
 echo "CHECK OK"
-echo "下一步: ./deployment/scripts/joint16_start_local.sh"
+echo "下一步: ./deployment/scripts/joint16_restart_local.sh"

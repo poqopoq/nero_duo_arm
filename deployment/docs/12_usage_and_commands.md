@@ -588,8 +588,10 @@ ros2 run dual_nero_calibration solve_extrinsics \
 `publish_extrinsic` 默认拒绝发布非 `PASS` 的结果，临时覆盖用
 `allow_degraded:=true`。
 
-场景相机还需要先把实测的 `board_pose_in_world` 写入
-`config/calibration_targets.yaml`；三路相机没有全部在线时不要继续发布旧外参。
+场景相机采用 eye-to-hand：标定板夹在右爪中，执行
+`capture_eye_to_hand` 自动走位采集，再由 `solve_extrinsics --camera scene`
+联合求解头部相机外参。详见 `02_sensors_and_calibration.md` 第 7 节。三路相机
+没有全部在线时不要继续发布旧外参。
 
 ## 8. Park 与复位
 

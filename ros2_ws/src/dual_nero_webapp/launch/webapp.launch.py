@@ -106,6 +106,8 @@ def generate_launch_description():
                 'inference_default_task'),
             'inference_policy_port': LaunchConfiguration(
                 'inference_policy_port'),
+            'inference_action_schema': LaunchConfiguration(
+                'inference_action_schema'),
             'recover_on_enable': LaunchConfiguration('recover_joint_limits'),
             'joint_limit_recovery_script': str(RECOVER_SCRIPT),
             'joint_limit_recovery_timeout_sec': 180.0,
@@ -213,10 +215,11 @@ def generate_launch_description():
             'right_ns', default_value='right',
             description='ROS namespace for the right arm driver.'),
         DeclareLaunchArgument(
-            'http_host', default_value='0.0.0.0',
+            'http_host', default_value=os.environ.get('NERO_WEBAPP_HOST', '0.0.0.0'),
             description='HTTP bind address. Use 127.0.0.1 to keep the UI local.'),
         DeclareLaunchArgument(
-            'http_port', default_value='8080', description='HTTP port.'),
+            'http_port', default_value=os.environ.get('NERO_WEBAPP_PORT', '8080'),
+            description='HTTP port.'),
         DeclareLaunchArgument(
             'initial_gate_open', default_value='false',
             description='Only controls the webapp-side interlock; the driver '
@@ -313,7 +316,8 @@ def generate_launch_description():
                         'commanding the drivers. Set false only for validated '
                         'real-hardware motion.'),
         DeclareLaunchArgument(
-            'inference_rollout_script', default_value='',
+            'inference_rollout_script',
+            default_value=os.environ.get('NERO_INFERENCE_SCRIPT', ''),
             description='Interactive joint16 rollout wrapper used by the '
                         'Inference panel. Empty auto-discovers the deployment script.'),
         DeclareLaunchArgument(
@@ -322,11 +326,17 @@ def generate_launch_description():
             description='Unix socket used to probe and clear the VLA bridge.'),
         DeclareLaunchArgument(
             'inference_default_task',
-            default_value='Use the right arm to put apple into white box.',
+            default_value=os.environ.get(
+                'NERO_TASK', 'pick up the bottle and place it in the white box'),
             description='Initial task sent to the interactive rollout.'),
         DeclareLaunchArgument(
-            'inference_policy_port', default_value='7447',
+            'inference_policy_port',
+            default_value=os.environ.get('JOINT16_SERVER_PORT', '7447'),
             description='Local policy server port checked before launch.'),
+        DeclareLaunchArgument(
+            'inference_action_schema',
+            default_value=os.environ.get('NERO_ACTION_SCHEMA', 'joint16'),
+            description='Bridge action schema expected by the Inference panel.'),
         DeclareLaunchArgument(
             'joint16_home_file', default_value='',
             description='Native joint16 training/reset pose YAML. Empty auto-discovers '

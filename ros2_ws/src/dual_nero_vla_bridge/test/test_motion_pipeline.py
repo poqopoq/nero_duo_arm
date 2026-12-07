@@ -211,6 +211,7 @@ class MotionPipelineTest(unittest.TestCase):
             Parameter('watchdog_timeout_sec', value=watchdog_timeout),
             Parameter('stop_service_timeout_sec', value=0.01),
             Parameter('stream_command_rate_hz', value=stream_rate_hz),
+            Parameter('reference_shaper_enabled', value=False),
             Parameter(
                 'stream_feedback_timeout_sec', value=stream_feedback_timeout),
             Parameter('ik_timeout_sec', value=0.05),

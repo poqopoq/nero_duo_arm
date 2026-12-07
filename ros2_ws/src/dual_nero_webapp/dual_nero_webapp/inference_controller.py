@@ -71,6 +71,7 @@ class InferenceController:
         default_task: str = 'Use the right arm to put apple into white box.',
         *,
         policy_port: int = 7447,
+        expected_schema: str = 'joint16',
         log_limit: int = 240,
         stop_grace_sec: float = 10.0,
         bridge_probe_interval_sec: float = 1.0,
@@ -80,6 +81,9 @@ class InferenceController:
         self.bridge_socket = str(Path(bridge_socket).expanduser())
         self.default_task = self._validate_task(default_task)
         self.policy_port = int(policy_port)
+        self.expected_schema = str(expected_schema).strip()
+        if not self.expected_schema:
+            raise ValueError('expected_schema must not be empty')
         self.stop_grace_sec = max(1.0, float(stop_grace_sec))
         self.bridge_probe_interval_sec = max(0.1, float(bridge_probe_interval_sec))
         self.preflight_enabled = bool(preflight)
@@ -293,10 +297,11 @@ class InferenceController:
         bridge = self._bridge_status(force=True)
         if not bridge['reachable']:
             return f"bridge is not reachable: {bridge['error']}"
-        if bridge.get('schema') != 'joint16':
+        if bridge.get('schema') != self.expected_schema:
             return (
-                f"bridge schema is {bridge.get('schema')!r}, expected 'joint16'; "
-                'restart the bridge with action_schema:=joint16')
+                f"bridge schema is {bridge.get('schema')!r}, expected "
+                f"{self.expected_schema!r}; restart the bridge with "
+                f"action_schema:={self.expected_schema}")
         if bridge.get('motion_fault'):
             return (
                 f"bridge motion fault is latched: {bridge['motion_fault']}; "

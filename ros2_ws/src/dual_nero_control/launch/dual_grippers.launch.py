@@ -16,6 +16,7 @@ def _gripper_node(
         side, transport, port, can_interface,
         allow_motion, enable_motor, serial_baudrate, can_fd, brs,
         goal_timeout, feedback_timeout, latch_motion_timeout,
+        auto_reconnect, reconnect_interval, reconnect_failure_threshold,
         cancel_stops_motion, motion_speed_percent,
         motion_force_percent, motion_acceleration_percent,
         motion_deceleration_percent, position_tolerance,
@@ -70,6 +71,12 @@ def _gripper_node(
                 goal_timeout, value_type=float),
             'feedback_timeout_sec': ParameterValue(
                 feedback_timeout, value_type=float),
+            'auto_reconnect': ParameterValue(
+                auto_reconnect, value_type=bool),
+            'reconnect_interval_sec': ParameterValue(
+                reconnect_interval, value_type=float),
+            'reconnect_failure_threshold': ParameterValue(
+                reconnect_failure_threshold, value_type=int),
             'latch_motion_timeout': ParameterValue(
                 latch_motion_timeout, value_type=bool),
             'cancel_stops_motion': ParameterValue(
@@ -100,6 +107,10 @@ def generate_launch_description():
     brs = LaunchConfiguration('brs')
     goal_timeout = LaunchConfiguration('goal_timeout_sec')
     feedback_timeout = LaunchConfiguration('feedback_timeout_sec')
+    auto_reconnect = LaunchConfiguration('auto_reconnect')
+    reconnect_interval = LaunchConfiguration('reconnect_interval_sec')
+    reconnect_failure_threshold = LaunchConfiguration(
+        'reconnect_failure_threshold')
     latch_motion_timeout = LaunchConfiguration('latch_motion_timeout')
     cancel_stops_motion = LaunchConfiguration('cancel_stops_motion')
     motion_speed_percent = LaunchConfiguration('motion_speed_percent')
@@ -160,6 +171,15 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'feedback_timeout_sec', default_value='1.0'),
         DeclareLaunchArgument(
+            'auto_reconnect', default_value='true',
+            description='Reopen CAN transports after USB re-enumeration'),
+        DeclareLaunchArgument(
+            'reconnect_interval_sec', default_value='2.0',
+            description='Delay between automatic reconnect attempts'),
+        DeclareLaunchArgument(
+            'reconnect_failure_threshold', default_value='2',
+            description='Consecutive I/O errors before reconnecting'),
+        DeclareLaunchArgument(
             'latch_motion_timeout', default_value='true'),
         DeclareLaunchArgument(
             'cancel_stops_motion', default_value='true'),
@@ -187,7 +207,9 @@ def generate_launch_description():
         _gripper_node(
             'left', left_transport, left_port, left_can_interface,
             allow_motion, enable_motor, serial_baudrate, can_fd, brs, goal_timeout,
-            feedback_timeout, latch_motion_timeout, cancel_stops_motion,
+            feedback_timeout, latch_motion_timeout,
+            auto_reconnect, reconnect_interval, reconnect_failure_threshold,
+            cancel_stops_motion,
             motion_speed_percent, motion_force_percent,
             motion_acceleration_percent, motion_deceleration_percent,
             position_tolerance, command_max,
@@ -197,7 +219,9 @@ def generate_launch_description():
         _gripper_node(
             'right', right_transport, right_port, right_can_interface,
             allow_motion, enable_motor, serial_baudrate, can_fd, brs, goal_timeout,
-            feedback_timeout, latch_motion_timeout, cancel_stops_motion,
+            feedback_timeout, latch_motion_timeout,
+            auto_reconnect, reconnect_interval, reconnect_failure_threshold,
+            cancel_stops_motion,
             motion_speed_percent, motion_force_percent,
             motion_acceleration_percent, motion_deceleration_percent,
             position_tolerance, command_max,

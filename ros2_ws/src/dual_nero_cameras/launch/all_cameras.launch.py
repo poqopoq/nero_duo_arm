@@ -58,6 +58,7 @@ def _camera_node(camera_name: str, serial_no: str,
 def _launch_setup(context, *args, **kwargs):
     enable_scene_depth = _bool_value('enable_scene_depth')
     enable_wrist_depth = _bool_value('enable_wrist_depth')
+    scene_color_profile = LaunchConfiguration('scene_color_profile')
 
     scene_ae_parameters = {
         # D435 RGB sensor: ROI is exposed by the wrapper but rejected by this
@@ -103,7 +104,7 @@ def _launch_setup(context, *args, **kwargs):
     return [
         _camera_node(
             'camera_scene', SCENE_SERIAL,
-            color_profile=COLOR_PROFILE,
+            color_profile=scene_color_profile,
             depth_profile=DEPTH_PROFILE,
             enable_depth=enable_scene_depth,
             color_format='YUYV',
@@ -129,12 +130,15 @@ def _launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
+            'scene_color_profile', default_value=COLOR_PROFILE,
+            description='D435 RGB profile, e.g. 640,480,30 or 1280,720,30'),
+        DeclareLaunchArgument(
             'enable_scene_depth', default_value='false',
             description='Enable Scene depth. Keep false for stable 30 FPS color; '
                         'the D435 drops color frames when Color and Depth run '
                         'together at 30 FPS.'),
         DeclareLaunchArgument(
-            'enable_wrist_depth', default_value='false',
+            'enable_wrist_depth', default_value='true',
             description='Enable the two D405 wrist depth streams at 30 FPS. '
                         'Disabled by default because the LeRobot/VLA path uses '
                         'RGB only.'),

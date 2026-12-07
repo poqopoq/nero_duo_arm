@@ -180,3 +180,136 @@ def _competing_models(samples, camera_cfg, mask, max_mm, max_deg, minimum,
         return 0
     residuals = board_residuals([samples[index] for index in remainder], other)
     return int(_inlier_mask(residuals, max_mm, max_deg).sum())
+
+
+@dataclass
+class RobustEyeToHandResult:
+    T_base_camera_optical: np.ndarray
+    T_tool_board: np.ndarray
+    inliers: list[int]
+    translation_rms_m: float
+    rotation_rms_deg: float
+    spread_deg: float
+    trials: int
+    competing: int = 0
+    history: list[float] = field(default_factory=list)
+    total: int = 0
+
+    @property
+    def inlier_fraction(self) -> float:
+        return 0.0 if not self.total else len(self.inliers) / self.total
+
+
+def _solve_eye_to_hand_native(samples, method: str):
+    from .eye_to_hand import solve_eye_to_hand
+
+    return solve_eye_to_hand(samples, method=method)
+
+
+def _eye_to_hand_residuals(samples, T_base_camera: np.ndarray,
+                           T_tool_board: np.ndarray) -> np.ndarray:
+    inverse_camera = invert_transform(T_base_camera)
+    rows = []
+    for sample in samples:
+        predicted = inverse_camera @ sample['T_base_tool'] @ T_tool_board
+        delta = invert_transform(predicted) @ sample['T_cam_board']
+        rows.append([
+            float(np.linalg.norm(delta[:3, 3])) * 1000.0,
+            float(np.degrees(np.linalg.norm(
+                Rotation.from_matrix(delta[:3, :3]).as_rotvec()))),
+        ])
+    return np.asarray(rows, dtype=np.float64)
+
+
+def ransac_eye_to_hand(samples, *, minimum: int = 8,
+                       iterations: int = 400, max_mm: float = 5.0,
+                       max_deg: float = 0.5, refine_rounds: int = 5,
+                       seed: int = 0, method: str = 'PARK'
+                       ) -> RobustEyeToHandResult:
+    """Find a self-consistent subset for a held board and fixed camera."""
+    total = len(samples)
+    if total < minimum:
+        raise RuntimeError(
+            f'robust eye-to-hand solve needs at least {minimum} samples, '
+            f'got {total}')
+    rng = np.random.default_rng(seed)
+    best_mask = None
+    best_score = (-1.0, float('inf'))
+    for _ in range(int(iterations)):
+        picked = rng.choice(total, size=minimum, replace=False)
+        subset = [samples[int(index)] for index in picked]
+        try:
+            result = _solve_eye_to_hand_native(subset, method)
+        except Exception:  # noqa: BLE001 - degenerate draws are expected
+            continue
+        residuals = _eye_to_hand_residuals(
+            samples, result.T_base_camera_optical, result.T_tool_board)
+        mask = _inlier_mask(residuals, max_mm, max_deg)
+        count = int(mask.sum())
+        if count < minimum:
+            continue
+        score = (float(count), float(residuals[mask].mean()))
+        if score[0] > best_score[0] or (
+                score[0] == best_score[0] and score[1] < best_score[1]):
+            best_score = score
+            best_mask = mask
+
+    if best_mask is None:
+        result = _solve_eye_to_hand_native(samples, method)
+        residuals = _eye_to_hand_residuals(
+            samples, result.T_base_camera_optical, result.T_tool_board)
+        best_mask = _inlier_mask(residuals, max_mm, max_deg)
+    if int(best_mask.sum()) < minimum:
+        raise RuntimeError(
+            f'no consistent subset: fewer than {minimum} frames agree within '
+            f'{max_mm:.1f} mm / {max_deg:.2f} deg')
+
+    mask = best_mask
+    history: list[float] = []
+    inlier_samples = [sample for sample, keep in zip(samples, mask) if keep]
+    result = _solve_eye_to_hand_native(inlier_samples, method)
+    for _ in range(int(refine_rounds)):
+        residuals = _eye_to_hand_residuals(
+            samples, result.T_base_camera_optical, result.T_tool_board)
+        updated = _inlier_mask(residuals, max_mm, max_deg)
+        if int(updated.sum()) < minimum:
+            break
+        history.append(float(updated.sum()))
+        if np.array_equal(updated, mask):
+            break
+        mask = updated
+        inlier_samples = [
+            sample for sample, keep in zip(samples, mask) if keep]
+        result = _solve_eye_to_hand_native(inlier_samples, method)
+
+    inliers = [index for index, keep in enumerate(mask) if keep]
+    subset = [samples[index] for index in inliers]
+    result = _solve_eye_to_hand_native(subset, method)
+    residuals = _eye_to_hand_residuals(
+        subset, result.T_base_camera_optical, result.T_tool_board)
+    translation_rms = float(np.sqrt(np.mean(residuals[:, 0] ** 2))) / 1000.0
+    rotation_rms = float(np.sqrt(np.mean(residuals[:, 1] ** 2)))
+    robust = RobustEyeToHandResult(
+        T_base_camera_optical=result.T_base_camera_optical,
+        T_tool_board=result.T_tool_board,
+        inliers=inliers,
+        translation_rms_m=translation_rms,
+        rotation_rms_deg=rotation_rms,
+        spread_deg=pose_rotation_spread_deg(
+            [sample['T_base_tool'] for sample in subset]),
+        trials=int(iterations),
+        history=history,
+        total=total)
+    remainder = [index for index, keep in enumerate(mask) if not keep]
+    if len(remainder) >= minimum:
+        try:
+            other = _solve_eye_to_hand_native(
+                [samples[index] for index in remainder], method)
+            other_residuals = _eye_to_hand_residuals(
+                [samples[index] for index in remainder],
+                other.T_base_camera_optical, other.T_tool_board)
+            robust.competing = int(
+                _inlier_mask(other_residuals, max_mm, max_deg).sum())
+        except Exception:  # noqa: BLE001
+            robust.competing = 0
+    return robust

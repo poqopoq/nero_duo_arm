@@ -82,7 +82,7 @@ ros2 topic hz /camera_left_wrist/color/image_raw/compressed
 ros2 topic hz /camera_right_wrist/color/image_raw/compressed
 ```
 
-需要 Depth 时单独开启：
+腕部 Depth 默认开启；需要关闭或单独调试时使用：
 
 ```bash
 ros2 launch dual_nero_cameras all_cameras.launch.py enable_scene_depth:=true
@@ -168,9 +168,11 @@ ros2_ws/src/dual_nero_calibration
 可执行程序：
 
 ```text
-capture_charuco      # 采集棋盘格/ChArUco 与 TF 数据
+capture_charuco      # 手动采集棋盘格/ChArUco 与 TF 数据
 capture_chessboard   # capture_charuco 的兼容别名
-solve_extrinsics     # 求解固定相机或手眼外参，并检查数据质量
+capture_auto         # 腕部 eye-in-hand 自动走点
+capture_eye_to_hand  # 夹持标定板、固定头部相机的自动走点
+solve_extrinsics     # 求解固定、eye-in-hand、eye-to-hand 外参
 publish_extrinsic    # 发布 static TF
 ```
 
@@ -291,98 +293,188 @@ ros2 topic echo --once /right_gripper/status | grep -A1 feedback_position
 为空或 `feedback_fresh=false`，先按 `17_gripper_can_diagnostics.md` 处理
 CAN/串口/供电，不要继续做 TCP 或开度标定。
 
-## 7. D435 场景相机外参
+## 7. D435 头部相机 eye-to-hand 外参
 
-场景相机是固定相机，求解需要标定板在 `world` 下的真实位姿。只标腕部相机时
-可以跳过本节。
-
-### 7.1 固定标定板
-
-把板平放在桌面并夹紧，保证标定期间不会移动。OpenCV 的板坐标系定义如下：
-
-- 原点：第一个内角点，不是板的外边框；
-- `+X`：沿第一行内角点方向；
-- `+Y`：沿第一列内角点方向；
-- `+Z`：垂直板面。
-
-`calibration_targets.yaml` 中的 `board_pose_in_world` 表示
-`T_world_board`，`rpy` 是固定 `XYZ` 欧拉角，单位是弧度。平放板上电时不要
-默认把 `rpy` 写成 `[0, 0, 0]`，应以实测坐标轴为准。
-
-### 7.2 用机器人 TCP 测三点
-
-用尖头 TCP 依次触碰并记录 `world` 下的三个点：
+头部 D435 固定，标定板夹持在右臂末端。机械臂自动走多个关节位姿，固定相机
+同时观测标定板；求解器联合估计：
 
 ```text
-p0 = 第一个内角点
-px = 同一行、沿 +X 方向的另一个内角点
-py = 同一列、沿 +Y 方向的另一个内角点
+world -> camera_scene_link    # 头部相机外参
+right_tool0 -> board          # 板在夹爪中的刚体位姿，用于一致性检查
 ```
 
-TCP 位姿以 TF 为准。在示教/低速模式下触碰板面时，读取
-`world -> <side>_tcp_link` 的平移，取接触瞬间的稳定值：
+该方法不需要用 TCP 触碰板角，也不要求板在桌面固定。标定板必须夹紧，整个采集
+过程中不能相对夹爪滑动。
 
-```bash
-ros2 run tf2_ros tf2_echo world left_tcp_link
-ros2 run tf2_ros tf2_echo world right_tcp_link
+### 7.1 安装与种子位姿
+
+1. 将 `12×9`、`15 mm` 棋盘格刚性夹在右夹爪中，板面尽量正对头部相机；
+2. 手动或 MoveIt 低速把右臂移到头部相机视野中央附近；
+3. 棋盘格每格至少 `8 px`，正式采集建议 `12–15 px`，板四周留出足够余量；
+4. 采集期间清空机械臂工作区，手放在急停附近，只允许一个运动控制源。
+
+种子位姿不靠手工反解 7 个关节角。现场按图像指标选择：
+
+```text
+标定板完整入画，四周至少留 40-50 px
+棋盘格单格 >= 8 px；正式采集建议 12-15 px
+板中心尽量位于画面中央 1/3 区域
+板下边缘与桌面之间保持可见间隙
 ```
 
-驱动的 `/<side>/feedback/tcp_pose` 位于驱动自身基座坐标，且消息
-`header.frame_id` 为空，不能直接当作 `world` 坐标使用。若使用加长指针测量，
-还要把指针尖端相对 `*_tcp_link` 的偏移补进去。
+如果当前位姿不满足，先用 WebApp/MoveIt 低速平移或转动腕部，观察
+`/camera_scene/color/image_raw` 调整，不要让机械臂快速运动。
 
-用三点构造 `T_world_board`：
-
-```bash
-/usr/bin/python3 - <<'PY'
-import numpy as np
-from scipy.spatial.transform import Rotation
-
-p0 = np.array([0.0, 0.0, 0.0])   # 换成实测 p0
-px = np.array([0.0, 0.0, 0.0])   # 换成实测 px
-py = np.array([0.0, 0.0, 0.0])   # 换成实测 py
-
-x = px - p0
-x /= np.linalg.norm(x)
-z = np.cross(x, py - p0)
-z /= np.linalg.norm(z)
-y = np.cross(z, x)
-
-R = np.column_stack([x, y, z])
-print('xyz =', p0.tolist())
-print('rpy =', Rotation.from_matrix(R).as_euler('xyz').tolist())
-print('quat_xyzw =', Rotation.from_matrix(R).as_quat().tolist())
-PY
-```
-
-把输出的 `xyz` 和 `rpy` 写入
-`ros2_ws/src/dual_nero_calibration/config/calibration_targets.yaml`：
+当前 `calibration_targets.yaml` 中 `scene` 已配置为：
 
 ```yaml
-cameras:
-  scene:
-    board_pose_in_world:
-      xyz: [X, Y, Z]          # 实测，不是占位值
-      rpy: [ROLL, PITCH, YAW] # 实测，单位 rad
+mode: eye_to_hand
+base_frame: world
+tool_frame: right_tool0
 ```
 
-### 7.3 采集与求解
+### 7.2 两阶段：粗模型 + 带板碰撞模型
 
-保持板不移动，从 15–20 个不同角度采集：
+头部相机标定建议临时使用 `1280×720@30`，单格像素数通常翻倍，PnP 姿态噪声会
+明显降低。重启三路相机：
 
 ```bash
-ros2 launch dual_nero_calibration capture.launch.py \
-  camera:=scene samples:=20
-
-ros2 run dual_nero_calibration solve_extrinsics \
-  --camera scene \
-  --session /home/work/nero_duo_arm/deployment/calibration_data/scene/<timestamp> \
-  --strict
+ros2 launch dual_nero_cameras all_cameras.launch.py \
+  enable_wrist_depth:=true scene_color_profile:=1280,720,30
 ```
 
-结果默认写入
-`deployment/calibration_results/scene_extrinsic.yaml`。如果
-`CALIBRATION` 不是 `PASS`，不要发布该结果。
+标定完成后恢复默认 `640×480@30` 即可，外参不依赖分辨率。
+
+阶段 A：粗采集。当前板已完整入画但格子偏小时，用很小的关节步长采集 12 帧：
+
+```bash
+ros2 run dual_nero_calibration capture_eye_to_hand \
+  --side right --samples 12 --execute \
+  --max-joint-step-deg 5 \
+  --max-tool-height-drop-m 0.02 \
+  --max-tool-translation-m 0.12 \
+  --candidate-factor 5 \
+  --min-corner-gap-px 7.5
+```
+
+然后求解：
+
+```bash
+ros2 run dual_nero_calibration solve_extrinsics \
+  --camera scene --session <粗采集目录> --report
+```
+
+无论粗结果为 `PASS` 还是 `WARN`，都会生成：
+
+```text
+deployment/calibration_results/scene_tool_board.yaml
+```
+
+该文件描述标定板相对 `right_tool0` 的刚体位姿。阶段 B 用它做两件事：
+
+- 预测哪些关节位姿仍能让板完整入画；
+- 将 12×9 棋盘格作为 attached collision box 注册到 MoveIt。
+
+```bash
+ros2 run dual_nero_calibration capture_eye_to_hand \
+  --side right --samples 20 --execute \
+  --max-joint-step-deg 15 \
+  --max-tool-height-drop-m 0.03 \
+  --max-tool-translation-m 0.20 \
+  --candidate-factor 3 \
+  --min-corner-gap-px 10 \
+  --predictive-extrinsic /home/work/nero_duo_arm/deployment/calibration_results/scene_extrinsic.yaml \
+  --predictive-tool-board /home/work/nero_duo_arm/deployment/calibration_results/scene_tool_board.yaml \
+  --predictive-margin-px 20 \
+  --predictive-min-gap-px 10 \
+  --board-collision-yaml /home/work/nero_duo_arm/deployment/calibration_results/scene_tool_board.yaml \
+  --board-box-padding-m 0.015
+```
+
+第一轮还没有 PASS 的 `scene_extrinsic.yaml` 时，`--predictive-extrinsic` 可指向
+粗解生成的 `scene_extrinsic.<session>.warn.yaml`；它只用于预测视野，不会被发布。
+
+### 7.3 先 dry-run
+
+把 7.2 阶段 B 的命令去掉 `--execute`，即只让 MoveIt 规划。脚本会先检测当前
+种子位姿；若提示：
+
+```text
+seed pose rejected: ...
+```
+
+先看后面的具体原因并调整夹持或种子位姿。dry-run 会打印每个候选关节增量和
+规划结果，确认路径不穿过桌面、线缆或人体后再执行。
+
+### 7.4 自动采集
+
+确认 dry-run 后，在 7.2 阶段 B 的命令中保留 `--execute` 执行。运动全部通过
+MoveIt `/move_action`，默认速度为 15%、加速度为 15%，并执行以下检查：
+
+- 预测标定板仍完整入画，且单格像素数达到阈值；
+- attached collision box 与桌面、机械臂和自身不发生碰撞；
+- 图像时间戳对应 `world -> right_tool0` 可查；
+- 棋盘格重投影 RMS 合格，且样本位姿不过于接近；
+- 达到样本数后回到种子位姿。
+
+输出目录：
+
+```text
+deployment/calibration_data/scene/eye_to_hand_auto_<timestamp>/
+```
+
+不要为了赶时间提高速度或把机械臂工作区留在无人监护状态。
+
+### 7.5 求解与验收
+
+```bash
+ros2 run dual_nero_calibration solve_extrinsics \
+  --camera scene \
+  --session /home/work/nero_duo_arm/deployment/calibration_data/scene/eye_to_hand_auto_<timestamp> \
+  --report --strict \
+  --robust --robust-min-samples 10 --robust-iterations 1600 \
+  --robust-inlier-mm 6.0 --robust-inlier-deg 0.9 \
+  --min-inlier-fraction 0.6 --min-inlier-spread-deg 30
+```
+
+eye-to-hand 也支持 `--robust`。候选门限 `6 mm / 0.9 deg` 只用于找一致子集，
+最终验收仍然是 `3 mm / 0.5 deg`。
+
+结果写入：
+
+```text
+deployment/calibration_results/scene_extrinsic.yaml
+```
+
+`--report` 会额外打印每个样本的板位姿残差和 `TOOL_BOARD_*`。检查：
+
+- `CALIBRATION PASS`；
+- 平移一致性 RMS `< 3 mm`，旋转一致性 RMS `< 0.5 deg`；
+- 各样本板残差没有明显离群；
+- `TOOL_BOARD_TRANSLATION / RPY` 与夹持安装方式大致相符；
+- 两次独立采集的 `COMPARE_TRANSLATION_DIFF_MM <= 3 mm`、
+  `COMPARE_ROTATION_DIFF_DEG <= 0.3 deg`。
+
+建议至少采集 3 批独立会话并合并求解。把各批 `sample_*.npz` 依次链接或复制到一个
+新目录后运行同一 robust 命令，可提高一致性。现场已验证 60 帧合并时得到
+`40/60` 内点、`2.63 mm / 0.456 deg`、`CALIBRATION PASS`。
+
+若板在夹爪中滑动，`TOOL_BOARD_*` 会跨样本漂移，表现为板残差变大。此时应先
+改善夹持刚性并重新采集，不要放宽阈值。
+
+### 7.6 发布
+
+```bash
+ros2 launch dual_nero_calibration publish_extrinsic.launch.py \
+  yaml_files:="/home/work/nero_duo_arm/deployment/calibration_results/scene_extrinsic.yaml"
+```
+
+验收：
+
+```bash
+ros2 run tf2_ros tf2_echo world camera_scene_link
+ros2 run tf2_ros tf2_echo world camera_scene_color_optical_frame
+```
 
 ## 8. 腕部 D405 手眼标定
 
@@ -972,7 +1064,9 @@ ros2 service call /right_gripper/enable std_srvs/srv/SetBool "{data: false}"
 | `Robot tool TF unavailable` | 驱动、`robot_state_publisher` 和 MoveIt/URDF 是否已启动 |
 | `Camera link/optical TF unavailable` | RealSense 是否发布对应 optical frame |
 | 手眼 RMS 很大 | 先逐样本查角点间距和重投影；旧批次可能已损坏，应重采。再查姿态跨度、板尺寸、TCP/URDF |
-| 固定相机外参漂移 | `scene.board_pose_in_world` 是否实测、板是否移动 |
+| 头部相机外参漂移 | 标定板是否在夹爪中滑动、夹持是否刚性、两批会话是否一致；看 `TOOL_BOARD_*` 和残差表 |
+| MoveIt 报 `complete state ... not yet known` | `/joint_states` 缺少 OP3 关节；重启 MoveIt 后补发完整 OP3 关节状态，或重启整套栈 |
+| MoveIt 一直 `START_STATE_IN_COLLISION` | 检查 world/attached 是否残留 `calibration_board` 碰撞体；脚本在正常退出时会同时清理两者 |
 | 三路相机缺少一路 | 先执行 `rs-enumerate-devices -s`，确认序列号和 USB 3.x 连接 |
 | 夹爪 `/position` 无数据 | 先查 CAN、串口、供电和 `feedback_fresh`，不要继续标定 |
 | 开度拟合 RMS 大 | 指爪松动、测量点太少或机械非线性，改用更多点/分段 |

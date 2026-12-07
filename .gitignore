@@ -70,3 +70,6 @@ deployment/acceptance/*sweep*.csv
 *.tar.gz
 *.tar.gz.sha256
 .env
+
+# Generated runtime deployment files
+deployment/config/runtime/

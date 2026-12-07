@@ -216,6 +216,9 @@ link 和 15 个 joint。厂商 URDF 未提供闭环约束的 mimic 参数，因�
 | `brs` | `true` | 数据相位使用 5 Mbps |
 | `feedback_rate` | `20 Hz` | 控制/状态刷新率 |
 | `feedback_timeout_sec` | `1.0` | 运动中反馈超时 |
+| `auto_reconnect` | `true` | USB-CANFD 掉线或重新枚举后自动重开稳定路径 |
+| `reconnect_interval_sec` | `2.0` | 自动重连失败后的重试间隔 |
+| `reconnect_failure_threshold` | `2` | 连续 I/O 错误达到该次数后丢弃旧串口并重连 |
 | `motion_speed_percent` | `50` | 旧简化帧兼容参数；CAN FD 寄存器位置写不携带速度 |
 | `motion_force_percent` | `100` | 旧简化帧兼容参数；CAN FD 寄存器位置写不携带力限 |
 | `motion_acceleration_percent` | `100` | 旧简化帧兼容参数 |
@@ -224,6 +227,11 @@ link 和 15 个 joint。厂商 URDF 未提供闭环约束的 mimic 参数，因�
 | `joint_name` | `<side>_op3_joint1` | URDF/MoveIt 主关节 |
 | `joint_open_m` / `joint_closed_m` | `0.0` / `0.02` | 官方 `joint1` 直线关节两端 |
 | `parallel_gripper_width_mm` | `120` | `width` 话题的标称开度上限 |
+
+ZQWL 使用 `/dev/serial/by-id/...` 稳定路径。适配器重新枚举导致
+`/dev/ttyACM*` 编号变化时，节点会关闭失效的文件描述符并按
+`reconnect_interval_sec` 重新打开同一稳定路径。重连成功后不会自动恢复此前
+中断的运动；必须等到收到新的有效夹爪反馈，传输故障才会自动清除。
 
 CAN FD 主路径当前写入目标位置寄存器；速度、加速度和力限制由固件默认策略
 决定。旧简化帧的 `Force Cmd` 是百分比，不是 N 或 Nm 的闭环读数。

@@ -26,7 +26,7 @@ model_path="$("${lerobot_python}" -c \
   'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["model"]["repo_or_path"])' \
   "${server_config}")"
 deploy_model_path="${model_path}"
-if [[ -d "${model_path}" ]]; then
+if [[ -d "${model_path}" && -f "${model_path}/policy_preprocessor.json" ]]; then
   deploy_model_path="$("${lerobot_python}" deployment/scripts/prepare_pi05_remote_checkpoint.py \
     --checkpoint "${model_path}")"
 fi

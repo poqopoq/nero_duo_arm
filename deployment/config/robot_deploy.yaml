@@ -1,0 +1,63 @@
+# Single control-plane config for starting the robot stack from the NERO control PC.
+#
+# Daily workflow:
+#   1. edit this file;
+#   2. run: ./deployment/scripts/robot_deploy.sh start
+#   3. open the WebApp and use Inference -> Launch -> Run.
+#
+# Interface:
+#   joint -> joint16 / nero_dual_joint16
+#   ee    -> rot6d20 TCP pose / xtac_umi_g1
+interface: joint
+
+server:
+  host: 10.10.6.11
+  user: zhiyuan
+  repo: /home/zhiyuan/nero_duo_arm
+  control_socket: /tmp/nero_deploy_ssh
+  port: 7447
+
+model:
+  # Absolute path on the GPU server.
+  checkpoint: /Data/zhiyuan/checkpoints/pi05_nero_drag_pick_gripper_2_aug50_rtc_10k/checkpoints/004000/pretrained_model
+  deployment: nero-drag-joint16-rtc
+  device: cuda:1
+  # Local server-contract template. joint uses joint16; ee usually uses pi05 20-D.
+  server_template: deployment/config/server_nero_drag_joint16_rtc.yaml
+  # rtc_trained | rtc_guided | chunk
+  inference_mode: chunk
+  fps: 30.0
+  task: pick up the bottle and place it in the white box
+
+control:
+  # Firmware speed percentage. Change this when you want faster/slower arm motion.
+  driver_speed_percent: 60
+  joint_velocity_limits: 0.8,0.8,0.8,0.8,0.8,0.8,0.8
+  joint_acceleration_limits: 1.5,1.5,1.5,1.5,1.5,1.5,1.5
+  reference_velocity_limits: 0.8,0.8,0.8,0.8,0.8,0.8,0.8
+  reference_acceleration_limits: 1.5,1.5,1.5,1.5,1.5,1.5,1.5
+  reference_jerk_limits: 60.0,60.0,60.0,60.0,60.0,60.0,60.0
+  max_joint_step_rad: 0.027
+  reference_deadband_rad: 0.001
+  tracking_error_filter_tau_sec: 0.10
+  refill_seconds: 0.8
+  reset_duration_s: 8.0
+  reset_settle_timeout_s: 60.0
+
+gripper:
+  # Can be zqwl-compatible canfd, socketcan, or rs485.
+  backend: canfd
+  left_present: false
+  right_present: true
+  left_can_interface: can0
+  right_can_interface: can1
+  max_m: 0.12
+  feedback_timeout_sec: 1.5
+  tactile_enabled: true
+  tactile_rate: 1000.0
+  # Left side is static in the current right-only deployment.
+  left_hold_width_m: 0.09
+
+webapp:
+  http_host: 0.0.0.0
+  http_port: 8080

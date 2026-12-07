@@ -70,8 +70,18 @@ class BridgeClient:
     def get_observation(self) -> tuple[dict[str, Any], bytes]:
         return self.request('get_observation')
 
-    def send_action(self, action: list[float]) -> dict[str, Any]:
-        header, _ = self.request('send_action', action=action)
+    def send_action(
+        self,
+        action: list[float],
+        *,
+        action_time: float | None = None,
+    ) -> dict[str, Any]:
+        # The bridge is local to the LeRobot process, so time.monotonic() is
+        # directly comparable and avoids wall-clock jumps.
+        if action_time is None:
+            action_time = time.monotonic()
+        header, _ = self.request(
+            'send_action', action=action, action_time=action_time)
         return header
 
     def stop(self) -> dict[str, Any]:

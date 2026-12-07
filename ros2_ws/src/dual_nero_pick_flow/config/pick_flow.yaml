@@ -1,0 +1,69 @@
+dual_nero_pick_flow:
+  ros__parameters:
+    side: right
+    control_rate_hz: 20.0
+
+    # Keep false until tactile calibration and a low-force real test pass.
+    dry_run: true
+    enable_motion: false
+
+    # Full workflow: move to pre-grasp, hold, calibrate, detect, then grasp
+    # in place without another arm motion.
+    move_to_pre_grasp: true
+    pause_after_calibration: false
+    require_detection: true
+
+    move_action_name: /move_action
+    pre_grasp_group: right_arm
+    # Initial values mirror the joint16 training home. Replace them with the
+    # measured joint pose above the object after the cell layout is fixed.
+    pre_grasp_joints:
+    - -0.098768182
+    - 0.092223198
+    - -0.002059489
+    - 2.122320370
+    - -0.054314646
+    - 0.072308991
+    - 0.251309959
+      # - -0.07127925
+      # - -1.36069359
+      # - 0.02806489
+      # - 1.88160456
+      # - 0.04045673
+      # - 0.00094248
+      # - 1.57072651
+    # Recorded candidate for later manual use. This commented block is not a
+    # ROS parameter and is ignored until copied into pre_grasp_joints.
+    # Captured from /right/feedback/joint_states at 2026-12-04 17:09:16 CST.
+    # second_pre_grasp_joints:
+    #   - -0.078853976
+    #   - -0.157760311
+    #   - 0.057944931
+    #   - 2.135794312
+    #   - 0.037018433
+    #   - 0.067439522
+    #   - 0.808680856
+    pre_grasp_velocity_scale: 0.05
+    pre_grasp_acceleration_scale: 0.05
+    pre_grasp_joint_tolerance: 0.01
+
+    move_server_timeout_sec: 10.0
+    move_result_timeout_sec: 120.0
+    # SAM on CPU takes several seconds per frame.
+    detection_timeout_sec: 60.0
+    detection_stale_sec: 10.0
+    detection_confirm_frames: 2
+
+    # Long enough for the 10-second adaptive tare plus state settling.
+    adaptive_service_timeout_sec: 15.0
+    open_position_tolerance: 12
+    grasp_hold_timeout_sec: 45.0
+    # Keep the grasp indefinitely until ~/release is called. Set this true
+    # only for automated tests.
+    auto_release_after_hold: false
+    hold_duration_sec: 2.0
+    release_timeout_sec: 10.0
+
+    record_rate_hz: 20.0
+    output_dir: /home/work/nero_duo_arm/logs/pick_flow
+    auto_shutdown_after_done: false

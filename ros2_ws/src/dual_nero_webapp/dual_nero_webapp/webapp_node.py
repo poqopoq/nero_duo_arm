@@ -68,7 +68,7 @@ LOCAL_JOINT_NAMES = [f'joint{index}' for index in range(1, 8)]
 GRIPPER_POSITION_MIN = 0
 GRIPPER_POSITION_MAX = 1000
 GRIPPER_FEEDBACK_TIMEOUT_SEC = 1.5
-JOINT16_DEFAULT_TASK = 'Use the right arm to put apple into white box.'
+JOINT16_DEFAULT_TASK = 'pick up the bottle and place it in the white box'
 
 # Conservative intersection of the NERO driver limits and the dual-arm URDF.
 # joint2 keeps the validated dual_nero_description relaxation; joint4 uses the
@@ -179,14 +179,22 @@ def _asset_path(root: Path, relative: str) -> Path:
 
 
 def _resolve_inference_script(configured: str) -> str:
-    """Find the deployment wrapper in source, symlink, and installed layouts."""
+    """Find the current deployment wrapper in source/installed layouts."""
     if configured:
         return str(Path(configured).expanduser())
+    script_names = (
+        'joint16_run_nero_drag_rollout.sh',
+        'joint16_run_rollout.sh',
+    )
     for ancestor in Path(__file__).resolve().parents:
-        candidate = ancestor / 'deployment' / 'scripts' / 'joint16_run_rollout.sh'
-        if candidate.is_file():
-            return str(candidate)
-    return '/home/work/nero_duo_arm/deployment/scripts/joint16_run_rollout.sh'
+        for script_name in script_names:
+            candidate = ancestor / 'deployment' / 'scripts' / script_name
+            if candidate.is_file():
+                return str(candidate)
+    return (
+        '/home/work/nero_duo_arm/deployment/scripts/'
+        'joint16_run_nero_drag_rollout.sh'
+    )
 
 
 def _resolve_joint16_home_file(configured: str) -> str:
@@ -253,6 +261,7 @@ class WebappNode(Node):
             'inference_bridge_socket', '/tmp/nero_bimanual_vla_bridge.sock')
         self.declare_parameter('inference_default_task', JOINT16_DEFAULT_TASK)
         self.declare_parameter('inference_policy_port', 7447)
+        self.declare_parameter('inference_action_schema', 'joint16')
         self.declare_parameter('recover_on_enable', True)
         self.declare_parameter('joint_limit_recovery_script', '')
         self.declare_parameter('joint_limit_recovery_timeout_sec', 180.0)
@@ -2032,6 +2041,7 @@ def build_app(node: WebappNode, static_dir: Path) -> FastAPI:
             node.get_parameter('inference_bridge_socket').value),
         default_task=str(node.get_parameter('inference_default_task').value),
         policy_port=int(node.get_parameter('inference_policy_port').value),
+        expected_schema=str(node.get_parameter('inference_action_schema').value),
     )
     app.state.inference = inference
 

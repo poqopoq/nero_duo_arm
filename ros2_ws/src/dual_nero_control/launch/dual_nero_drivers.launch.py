@@ -55,6 +55,9 @@ def _nodes(context):
         'auto_enable': LaunchConfiguration('auto_enable'),
         'fast_mode': LaunchConfiguration('fast_mode'),
         'speed_percent': LaunchConfiguration('speed_percent'),
+        'joint_velocity_limits': LaunchConfiguration('joint_velocity_limits'),
+        'joint_acceleration_limits': LaunchConfiguration(
+            'joint_acceleration_limits'),
         'control_enabled': False,
         'pub_rate': 200,
         'tcp_offset': _parse_tcp_offset(
@@ -92,6 +95,12 @@ def generate_launch_description():
         DeclareLaunchArgument('can_left', default_value='can_left'),
         DeclareLaunchArgument('can_right', default_value='can_right'),
         DeclareLaunchArgument('speed_percent', default_value='5'),
+        DeclareLaunchArgument(
+            'joint_velocity_limits', default_value='',
+            description='Comma-separated per-joint velocity limits in rad/s; empty keeps firmware defaults.'),
+        DeclareLaunchArgument(
+            'joint_acceleration_limits', default_value='',
+            description='Comma-separated per-joint acceleration limits in rad/s^2; empty keeps firmware defaults.'),
         DeclareLaunchArgument('auto_enable', default_value='true'),
         DeclareLaunchArgument('fast_mode', default_value='false'),
         DeclareLaunchArgument(

@@ -42,7 +42,9 @@ python3 deployment/scripts/patch_lerobot_position_hold_compat.py \
   --lerobot-root /home/work/lerobot --check
 
 cd /home/work/nero_duo_arm/ros2_ws
-colcon build --symlink-install --packages-select dual_nero_vla_bridge dual_nero_webapp
+export PATH=/usr/bin:/bin:/opt/ros/humble/bin:$PATH
+source /opt/ros/humble/setup.bash
+colcon build --symlink-install --packages-up-to dual_nero_vla_bridge dual_nero_webapp
 source install/setup.bash
 ros2 pkg executables dual_nero_vla_bridge
 
@@ -172,6 +174,8 @@ sudo ./deployment/scripts/enable_can.sh can_right 1000000
 ros2 launch dual_nero_control dual_nero_drivers.launch.py \
   can_left:=can_left can_right:=can_right \
   speed_percent:=5 auto_enable:=true \
+  joint_velocity_limits:="0.6,0.6,0.6,0.6,0.6,0.6,0.6" \
+  joint_acceleration_limits:="1.0,1.0,1.0,1.0,1.0,1.0,1.0" \
   tcp_offset:='[0.276, 0.0, -0.0235, -1.5708, 0.0, -1.5708]'
 
 # 本机 realsense2_camera 4.59.1 需要 librealsense2 2.59；系统包若仍是
@@ -328,12 +332,19 @@ ros2 launch dual_nero_vla_bridge bimanual_vla_bridge.launch.py \
   camera_right_wrist_key:=right_wrist_0_rgb \
   max_joint_step_rad:=0.02 \
   max_gripper_step_m:=0.02 \
-  stream_command_rate_hz:=50.0 \
-  stream_feedback_timeout_sec:=0.75
+  stream_command_rate_hz:=150.0 \
+  stream_feedback_timeout_sec:=0.75 \
+  reference_shaper_enabled:=true \
+  reference_velocity_limits:="0.6,0.6,0.6,0.6,0.6,0.6,0.6" \
+  reference_acceleration_limits:="1.0,1.0,1.0,1.0,1.0,1.0,1.0" \
+  reference_jerk_limits:="40.0,40.0,40.0,40.0,40.0,40.0,40.0" \
+  tracking_error_filter_tau_sec:=0.10 \
+  reference_target_deadband_rad:=0.001 \
 ```
 
 `stream` 会直接写 `/<side>/control/joint_states`，轨迹桥 `dry_run` 不会拦截它。
-首次必须清空工作区并有人监护。
+bridge 会以 150 Hz 对 30 Hz policy target 做速度/加速度/jerk 限制和交叉淡化；
+详细参数见 [执行层参考平滑](23_execution_smoothing.md)。首次必须清空工作区并有人监护。
 
 ## 5. 机器人端启动 rollout client
 
@@ -614,7 +625,9 @@ python3 deployment/scripts/patch_lerobot_position_hold_compat.py \
   --lerobot-root /home/work/lerobot --check
 
 cd /home/work/nero_duo_arm/ros2_ws
-colcon build --symlink-install --packages-select dual_nero_vla_bridge
+export PATH=/usr/bin:/bin:/opt/ros/humble/bin:$PATH
+source /opt/ros/humble/setup.bash
+colcon build --symlink-install --packages-up-to dual_nero_vla_bridge
 source install/setup.bash
 
 cd /home/work/nero_duo_arm
@@ -681,6 +694,8 @@ source ros2_ws/install/setup.bash
 ros2 launch dual_nero_control dual_nero_drivers.launch.py \
   can_left:=can_left can_right:=can_right \
   speed_percent:=5 auto_enable:=true \
+  joint_velocity_limits:="0.6,0.6,0.6,0.6,0.6,0.6,0.6" \
+  joint_acceleration_limits:="1.0,1.0,1.0,1.0,1.0,1.0,1.0" \
   tcp_offset:='[0.276, 0.0, -0.0235, -1.5708, 0.0, -1.5708]'
 ```
 
@@ -797,8 +812,14 @@ ros2 launch dual_nero_vla_bridge bimanual_vla_bridge.launch.py \
   camera_right_wrist_key:=right_wrist_0_rgb \
   max_joint_step_rad:=0.02 \
   max_gripper_step_m:=0.02 \
-  stream_command_rate_hz:=50.0 \
-  stream_feedback_timeout_sec:=0.75
+  stream_command_rate_hz:=150.0 \
+  stream_feedback_timeout_sec:=0.75 \
+  reference_shaper_enabled:=true \
+  reference_velocity_limits:="0.6,0.6,0.6,0.6,0.6,0.6,0.6" \
+  reference_acceleration_limits:="1.0,1.0,1.0,1.0,1.0,1.0,1.0" \
+  reference_jerk_limits:="40.0,40.0,40.0,40.0,40.0,40.0,40.0" \
+  tracking_error_filter_tau_sec:=0.10 \
+  reference_target_deadband_rad:=0.001 \
 ```
 
 保持 stream 终端运行。

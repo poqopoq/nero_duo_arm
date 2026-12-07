@@ -1,0 +1,61 @@
+timestamp: "2026-12-04T18:45:54+08:00"
+joint_order:
+  - joint1
+  - joint2
+  - joint3
+  - joint4
+  - joint5
+  - joint6
+  - joint7
+left:
+  joints_rad:
+    joint1: -0.016441002
+    joint2: -1.745329252
+    joint3: -0.034208453
+    joint4: 2.115269240
+    joint5: -0.009005899
+    joint6: -0.035657077
+    joint7: 1.565455619
+  joints_deg:
+    joint1: -0.942000
+    joint2: -100.000000
+    joint3: -1.960000
+    joint4: 121.196000
+    joint5: -0.516000
+    joint6: -2.043000
+    joint7: 89.694000
+  tcp_pose:
+    x: -0.050106776
+    y: 0.006314656
+    z: 0.237353224
+  tcp_orientation_xyzw:
+    x: -0.001682819
+    y: -0.823579334
+    z: -0.002862446
+    w: 0.567191374
+right:
+  joints_rad:
+    joint1: -0.098768182
+    joint2: 0.092223198
+    joint3: -0.002059489
+    joint4: 2.122320370
+    joint5: -0.054314646
+    joint6: 0.072308991
+    joint7: 0.251309959
+  joints_deg:
+    joint1: -5.659000
+    joint2: 5.284000
+    joint3: -0.118000
+    joint4: 121.600000
+    joint5: -3.112000
+    joint6: 4.143000
+    joint7: 14.399000
+  tcp_pose:
+    x: -0.412828238
+    y: 0.064911254
+    z: 0.070619060
+  tcp_orientation_xyzw:
+    x: 0.044974307
+    y: 0.941099768
+    z: 0.061895284
+    w: -0.329359245

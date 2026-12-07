@@ -4,6 +4,7 @@ import os
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -32,6 +33,7 @@ class MockBimanualBridge:
         self._tmp = tempfile.TemporaryDirectory(prefix='nero-bimanual-plugin-test-')
         self.socket_path = os.path.join(self._tmp.name, 'bridge.sock')
         self.image_payloads = [(_jpeg(120), 48, 64), (_jpeg(80), 48, 64), (_jpeg(40), 48, 64)]
+        self.action_times = []
         self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._server.bind(self.socket_path)
         self._server.listen(1)
@@ -91,6 +93,7 @@ class MockBimanualBridge:
                         'images': images,
                     }, bytes(payload))
                 elif command == 'send_action':
+                    self.action_times.append(request.get('action_time'))
                     accepted = request['action'][0] != -999.0
                     send_frame(conn, {
                         'ok': True,
@@ -193,6 +196,30 @@ class NeroBimanualPluginTest(unittest.TestCase):
             self.assertAlmostEqual(applied['left_tcp.z.pos'], 0.3)
             self.assertAlmostEqual(applied['right_gripper.pos'], 0.25)
             robot.disconnect()
+
+    def test_action_message_includes_monotonic_timestamp(self) -> None:
+        with MockBimanualBridge() as bridge:
+            robot = NeroBimanual(NeroBimanualConfig(
+                bridge_socket=bridge.socket_path,
+                scene_image_width=64,
+                scene_image_height=48,
+                left_wrist_image_width=64,
+                left_wrist_image_height=48,
+                right_wrist_image_width=64,
+                right_wrist_image_height=48,
+                stop_on_disconnect=False,
+            ))
+            robot.connect()
+            observation = robot.get_observation()
+            before = time.monotonic()
+            robot.send_action({
+                name: observation[name] for name in robot.action_features
+            })
+            after = time.monotonic()
+            robot.disconnect()
+        self.assertEqual(len(bridge.action_times), 1)
+        self.assertGreaterEqual(bridge.action_times[0], before)
+        self.assertLessEqual(bridge.action_times[0], after)
 
     def test_position_hold_contract(self) -> None:
         with MockBimanualBridge() as bridge:

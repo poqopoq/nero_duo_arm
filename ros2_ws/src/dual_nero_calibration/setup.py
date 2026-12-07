@@ -27,6 +27,7 @@ setup(
             'capture_chessboard = dual_nero_calibration.capture_charuco:main',
             'capture_manual = dual_nero_calibration.capture_manual:main',
             'capture_auto = dual_nero_calibration.capture_auto:main',
+            'capture_eye_to_hand = dual_nero_calibration.capture_eye_to_hand:main',
             'extract_from_bag = dual_nero_calibration.extract_from_bag:main',
             'solve_extrinsics = dual_nero_calibration.solve_extrinsics:main',
             'publish_extrinsic = dual_nero_calibration.publish_extrinsic:main',

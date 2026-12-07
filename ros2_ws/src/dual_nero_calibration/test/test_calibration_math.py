@@ -21,7 +21,11 @@ from dual_nero_calibration.gripper_tcp import (
     summarize_transform_window,
     urdf_tcp_origin,
 )
+from dual_nero_calibration.board_collision import board_collision_box
+from dual_nero_calibration.eye_to_hand import solve_eye_to_hand
+from dual_nero_calibration.eye_to_hand_planner import generate_joint_poses
 from dual_nero_calibration.frame_selection import select_diverse_indices
+from dual_nero_calibration.robust_extrinsic import ransac_eye_to_hand
 from dual_nero_calibration.solve_extrinsics import (
     solve_eye_in_hand,
     solve_fixed,
@@ -81,6 +85,122 @@ def test_eye_in_hand_recovers_tool_to_camera_transform():
         transform, tool_camera_link, atol=1e-7, rtol=0.0)
     assert trans_rms < 1e-7
     assert rot_rms < 1e-6
+
+
+def test_eye_to_hand_recovers_base_camera_and_tool_board():
+    rng = np.random.default_rng(11)
+    base_camera = _transform(
+        Rotation.from_euler('xyz', [-2.8, 0.12, 0.25]),
+        [0.10, -0.05, 1.20],
+    )
+    tool_board = _transform(
+        Rotation.from_euler('xyz', [0.2, -0.1, 0.35]),
+        [0.04, 0.01, 0.22],
+    )
+    samples = []
+    for _ in range(12):
+        base_tool = _transform(
+            Rotation.from_euler('xyz', rng.uniform(-0.45, 0.45, 3)),
+            rng.uniform([-0.10, -0.10, -0.10], [0.10, 0.10, 0.10]),
+        )
+        cam_board = invert_transform(base_camera) @ base_tool @ tool_board
+        samples.append({'T_base_tool': base_tool, 'T_cam_board': cam_board})
+
+    result = solve_eye_to_hand(samples, method='PARK')
+
+    np.testing.assert_allclose(
+        result.T_base_camera_optical, base_camera, atol=1e-8)
+    np.testing.assert_allclose(
+        result.T_tool_board, tool_board, atol=1e-8)
+    assert result.translation_rms_m < 1e-8
+    assert result.rotation_rms_deg < 1e-6
+
+
+def test_eye_to_hand_planner_stays_near_seed_and_limits():
+    class Chain:
+        def limits(self):
+            return np.full(7, -1.0), np.full(7, 1.0)
+
+        def forward(self, joints):
+            transform = np.eye(4)
+            transform[:3, :3] = Rotation.from_euler(
+                'xyz', joints[:3]).as_matrix()
+            transform[:3, 3] = joints[3:6]
+            return transform
+
+    seed = np.arange(7, dtype=np.float64) * 0.02
+    poses = generate_joint_poses(
+        chain=Chain(), q_seed=seed, count=8, seed=4,
+        max_step_deg=12.0, limit_margin_deg=4.0, attempts=1000)
+
+    assert len(poses) == 8
+    seed_pose = Chain().forward(seed)
+    for pose in poses:
+        assert np.max(np.abs(pose.joints - seed)) <= np.radians(12.0) + 1e-9
+        assert np.all(pose.joints >= -1.0 + np.radians(4.0))
+        assert np.all(pose.joints <= 1.0 - np.radians(4.0))
+        assert pose.T_base_tool[2, 3] >= seed_pose[2, 3] - 0.03 - 1e-9
+        assert np.linalg.norm(
+            pose.T_base_tool[:3, 3] - seed_pose[:3, 3]) <= 0.18 + 1e-9
+
+
+def test_board_collision_box_follows_tool_board_frame():
+    board_cfg = {
+        'square_length_m': 0.015,
+        'pattern_cols': 11,
+        'pattern_rows': 8,
+    }
+    q = Rotation.from_euler('xyz', [0.2, -0.1, 0.3])
+    tool_board = {
+        'translation': [0.02, -0.01, 0.18],
+        'quaternion_xyzw': q.as_quat().tolist(),
+        'translation_rms_m': 0.001,
+        'rotation_rms_deg': 0.1,
+        'status': 'PASS',
+    }
+
+    result = board_collision_box(tool_board, board_cfg, padding_m=0.01)
+
+    expected_center = np.array([0.02, -0.01, 0.18]) + q.apply(
+        [0.075, 0.0525, 0.0])
+    np.testing.assert_allclose(
+        result.T_tool_box_center[:3, 3], expected_center, atol=1e-12)
+    np.testing.assert_allclose(
+        result.size_xyz, [0.20, 0.155, 0.032], atol=1e-12)
+
+
+def test_robust_eye_to_hand_rejects_outlier_frames():
+    rng = np.random.default_rng(31)
+    base_camera = _transform(
+        Rotation.from_euler('xyz', [-2.7, 0.1, 0.2]),
+        [0.12, -0.03, 1.1],
+    )
+    tool_board = _transform(
+        Rotation.from_euler('xyz', [0.15, -0.08, 0.3]),
+        [0.05, 0.01, 0.22],
+    )
+    samples = []
+    for index in range(16):
+        base_tool = _transform(
+            Rotation.from_euler('xyz', rng.uniform(-0.6, 0.6, 3)),
+            rng.uniform([-0.12, -0.12, -0.12], [0.12, 0.12, 0.12]),
+        )
+        cam_board = invert_transform(base_camera) @ base_tool @ tool_board
+        if index in (1, 6, 10, 14):
+            cam_board = cam_board.copy()
+            cam_board[:3, 3] += np.array([0.04, -0.03, 0.05])
+        samples.append({
+            'T_base_tool': base_tool,
+            'T_cam_board': cam_board,
+        })
+
+    result = ransac_eye_to_hand(
+        samples, minimum=8, iterations=300, max_mm=5.0, max_deg=1.0)
+
+    assert len(result.inliers) >= 10
+    np.testing.assert_allclose(
+        result.T_base_camera_optical, base_camera, atol=1e-8)
+    np.testing.assert_allclose(result.T_tool_board, tool_board, atol=1e-8)
 
 
 def test_fixed_camera_recovers_world_to_camera_transform():

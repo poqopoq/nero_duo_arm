@@ -153,7 +153,7 @@ class CharucoCapture(Node):
             self._finish()
 
     def _tool_pose(self):
-        if self.config['mode'] != 'eye_in_hand':
+        if self.config['mode'] not in ('eye_in_hand', 'eye_to_hand'):
             return np.eye(4)
         return self._lookup(self.config['base_frame'], self.config['tool_frame'])
 
@@ -251,7 +251,8 @@ class CharucoCapture(Node):
         if tool_pose is None:
             self.get_logger().warn('Robot tool TF unavailable; sample skipped')
             return
-        if self.config['mode'] == 'eye_in_hand' and not self._tool_is_new(tool_pose):
+        if (self.config['mode'] in ('eye_in_hand', 'eye_to_hand')
+                and not self._tool_is_new(tool_pose)):
             return
         camera_link_optical = self._lookup(
             self.config['camera_link_frame'], self.config['optical_frame'])

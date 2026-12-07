@@ -256,6 +256,17 @@ STEPS=20000 SAVE_FREQ=2000 BATCH_SIZE=8 \
 deployment/config/server_nero_drag_joint16_rtc.yaml
 ```
 
+日常操作固定通过控制机统一入口执行。修改
+`deployment/config/robot_deploy.yaml` 后运行：
+
+```bash
+./deployment/scripts/robot_deploy.sh start
+```
+
+脚本会自动启动 GPU policy server、本地机器人栈和 WebApp。浏览器打开
+`http://<控制机IP>:8080`，使用 **Inference -> Launch -> Run**。详细说明见
+[WebApp 日常推理标准流程](24_webapp_inference_workflow.md)。
+
 通常只改 `model.repo_or_path`；GPU、deployment 名、RTC 模式、执行频率、
 16D 状态/动作和相机 schema 都在同一份 YAML 中。启动脚本会自动处理训练
 checkpoint 把内部 32D 填充状态误写进 `config.json` 的兼容问题，不会修改源

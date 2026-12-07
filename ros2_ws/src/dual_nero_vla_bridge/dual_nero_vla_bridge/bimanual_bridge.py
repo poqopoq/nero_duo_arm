@@ -49,6 +49,7 @@ from std_srvs.srv import Empty, SetBool
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from .image_utils import jpeg_size
+from .motion_shaping import CommandTimingMonitor, JointReferenceShaper
 from .protocol import ProtocolError, recv_frame, send_frame
 from .vla_bridge import (
     MotionError,
@@ -132,6 +133,12 @@ def _axis_angle_to_rot6d(values: list[float]) -> list[float]:
     return _quaternion_to_rot6d(*_axis_angle_to_quaternion(values))
 
 
+def _finite_float_vector(values: Any, expected_size: int, field: str) -> list[float]:
+    if isinstance(values, str):
+        values = [item.strip() for item in values.split(',') if item.strip()]
+    return _as_finite_floats(values, expected_size, field)
+
+
 class NeroBimanualVlaBridge(Node):
     """ROS 2 node hosting the bimanual observation/action socket server."""
 
@@ -180,7 +187,7 @@ class NeroBimanualVlaBridge(Node):
         ])
         self.declare_parameter('workspace_min_xyz', [-2.0, -2.0, -0.2])
         self.declare_parameter('workspace_max_xyz', [2.0, 2.0, 2.0])
-        self.declare_parameter('gripper_max_m', 0.09)
+        self.declare_parameter('gripper_max_m', 0.12)
         self.declare_parameter('left_gripper_present', True)
         self.declare_parameter('left_gripper_hold_width_m', 0.09)
         self.declare_parameter('left_gripper_width_topic', '/left_gripper/width')
@@ -204,8 +211,20 @@ class NeroBimanualVlaBridge(Node):
             'left_control_command_topic', '/left/control/joint_states')
         self.declare_parameter(
             'right_control_command_topic', '/right/control/joint_states')
-        self.declare_parameter('stream_command_rate_hz', 50.0)
+        self.declare_parameter('stream_command_rate_hz', 150.0)
         self.declare_parameter('stream_feedback_timeout_sec', 0.75)
+        self.declare_parameter('reference_shaper_enabled', True)
+        self.declare_parameter('reference_velocity_limits', [0.6] * 7)
+        self.declare_parameter('reference_acceleration_limits', [1.0] * 7)
+        self.declare_parameter('reference_jerk_limits', [40.0] * 7)
+        self.declare_parameter('reference_position_gain', 20.0)
+        self.declare_parameter('reference_blend_sec', 0.02)
+        self.declare_parameter('tracking_error_slow_rad', 0.10)
+        self.declare_parameter('tracking_error_high_rad', 0.35)
+        self.declare_parameter('tracking_error_min_velocity_scale', 0.15)
+        self.declare_parameter('tracking_error_filter_tau_sec', 0.10)
+        self.declare_parameter('reference_target_deadband_rad', 0.001)
+        self.declare_parameter('action_stale_timeout_sec', 0.25)
 
         self.declare_parameter('ik_service', '/compute_ik')
         self.declare_parameter('left_ik_group_name', 'left_arm')
@@ -343,6 +362,33 @@ class NeroBimanualVlaBridge(Node):
             self.get_parameter('stream_command_rate_hz').value)
         self.stream_feedback_timeout = float(
             self.get_parameter('stream_feedback_timeout_sec').value)
+        self.reference_shaper_enabled = bool(
+            self.get_parameter('reference_shaper_enabled').value)
+        self.reference_velocity_limits = _finite_float_vector(
+            self.get_parameter('reference_velocity_limits').value,
+            7, 'reference_velocity_limits')
+        self.reference_acceleration_limits = _finite_float_vector(
+            self.get_parameter('reference_acceleration_limits').value,
+            7, 'reference_acceleration_limits')
+        self.reference_jerk_limits = _finite_float_vector(
+            self.get_parameter('reference_jerk_limits').value,
+            7, 'reference_jerk_limits')
+        self.reference_position_gain = float(
+            self.get_parameter('reference_position_gain').value)
+        self.reference_blend_sec = float(
+            self.get_parameter('reference_blend_sec').value)
+        self.tracking_error_slow = float(
+            self.get_parameter('tracking_error_slow_rad').value)
+        self.tracking_error_high = float(
+            self.get_parameter('tracking_error_high_rad').value)
+        self.tracking_error_min_velocity_scale = float(
+            self.get_parameter('tracking_error_min_velocity_scale').value)
+        self.tracking_error_filter_tau = float(
+            self.get_parameter('tracking_error_filter_tau_sec').value)
+        self.reference_target_deadband = float(
+            self.get_parameter('reference_target_deadband_rad').value)
+        self.action_stale_timeout = float(
+            self.get_parameter('action_stale_timeout_sec').value)
         self.ik_timeout = float(self.get_parameter('ik_timeout_sec').value)
         self.ik_service_timeout = float(
             self.get_parameter('ik_service_timeout_sec').value)
@@ -365,6 +411,30 @@ class NeroBimanualVlaBridge(Node):
             raise ValueError('stream_command_rate_hz must be positive')
         if self.stream_feedback_timeout <= 0.0:
             raise ValueError('stream_feedback_timeout_sec must be positive')
+        if not 0.0 <= self.reference_blend_sec <= 0.25:
+            raise ValueError('reference_blend_sec must be in [0, 0.25]')
+        if self.tracking_error_slow < 0.0:
+            raise ValueError('tracking_error_slow_rad must be non-negative')
+        if self.tracking_error_high <= self.tracking_error_slow:
+            raise ValueError(
+                'tracking_error_high_rad must exceed tracking_error_slow_rad')
+        if not 0.0 < self.tracking_error_min_velocity_scale <= 1.0:
+            raise ValueError(
+                'tracking_error_min_velocity_scale must be in (0, 1]')
+        if self.tracking_error_filter_tau < 0.0:
+            raise ValueError('tracking_error_filter_tau_sec must be non-negative')
+        if self.reference_target_deadband < 0.0:
+            raise ValueError('reference_target_deadband_rad must be non-negative')
+        if self.action_stale_timeout <= 0.0:
+            raise ValueError('action_stale_timeout_sec must be positive')
+        if self.reference_position_gain <= 0.0:
+            raise ValueError('reference_position_gain must be positive')
+        if any(value <= 0.0 for value in self.reference_velocity_limits):
+            raise ValueError('reference_velocity_limits must be positive')
+        if any(value <= 0.0 for value in self.reference_acceleration_limits):
+            raise ValueError('reference_acceleration_limits must be positive')
+        if any(value <= 0.0 for value in self.reference_jerk_limits):
+            raise ValueError('reference_jerk_limits must be positive')
 
         self.use_compressed_color = bool(
             self.get_parameter('use_compressed_color').value)
@@ -431,6 +501,10 @@ class NeroBimanualVlaBridge(Node):
         self._motion_condition = threading.Condition()
         self._pending_joint_target: Optional[list[float]] = None
         self._pending_sequence = 0
+        self._reference_shaper: Optional[JointReferenceShaper] = None
+        self._last_stream_reference: Optional[dict[str, Any]] = None
+        self._last_commanded_joints: Optional[list[float]] = None
+        self._stream_timing = CommandTimingMonitor()
         self._active_goal_handle: Any = None
         self._trajectory_abort = threading.Event()
         self._trajectory_worker: Optional[threading.Thread] = None
@@ -946,7 +1020,7 @@ class NeroBimanualVlaBridge(Node):
                 elif feedback['gripper_width_m'] is not None:
                     if self.action_schema == 'joint16':
                         gripper_age = now - feedback['gripper_mono']
-                        if gripper_age > self.observation_timeout:
+                        if gripper_age > self.gripper_feedback_timeout:
                             return None, (
                                 f'{side} gripper width feedback is stale '
                                 f'({gripper_age:.3f}s old)')
@@ -1248,8 +1322,21 @@ class NeroBimanualVlaBridge(Node):
         poses: dict[str, list[float]],
         joints_by_side: dict[str, list[float]],
     ) -> dict[str, list[float]]:
-        left_seed = list(joints_by_side['left'])
-        right_seed = list(joints_by_side['right'])
+        with self._motion_condition:
+            previous = (
+                None
+                if self._last_commanded_joints is None
+                else list(self._last_commanded_joints)
+            )
+        if previous is not None and len(previous) == 14:
+            # Warm-start with the last accepted command, not the measured
+            # feedback.  This keeps the selected IK branch continuous while the
+            # controller is still catching up to the previous target.
+            left_seed = previous[:7]
+            right_seed = previous[7:]
+        else:
+            left_seed = list(joints_by_side['left'])
+            right_seed = list(joints_by_side['right'])
         left_solution = self._solve_side_ik(
             'left',
             poses['left'],
@@ -1283,6 +1370,11 @@ class NeroBimanualVlaBridge(Node):
                 'updated_mono': time.monotonic(),
             }
 
+    def _timing_snapshot(self) -> dict[str, Any]:
+        # CommandTimingMonitor.record() advances the window, so expose a
+        # read-only snapshot by recording only in the stream loop.
+        return dict(self._stream_timing.snapshot())
+
     def _trajectory_snapshot(self) -> dict[str, Any]:
         with self._motion_condition:
             return {
@@ -1290,11 +1382,58 @@ class NeroBimanualVlaBridge(Node):
                 'pending_sequence': self._pending_sequence,
                 'fault': self._motion_fault_reason,
                 'stream_gate_open': self._stream_gate_open,
+                'reference_shaper_enabled': self.reference_shaper_enabled,
+                'reference_shaper_rate_hz': self.stream_command_rate_hz,
+                'command_timing': self._timing_snapshot(),
+                'last_reference': (
+                    None
+                    if self._last_stream_reference is None
+                    else dict(self._last_stream_reference)
+                ),
             }
 
-    def _queue_joint_target(self, joints: list[float]) -> int:
+    def _new_reference_shaper(self) -> JointReferenceShaper:
+        return JointReferenceShaper(
+            velocity_limits=self.reference_velocity_limits * 2,
+            acceleration_limits=self.reference_acceleration_limits * 2,
+            jerk_limits=self.reference_jerk_limits * 2,
+            position_min=self.joint_position_min * 2,
+            position_max=self.joint_position_max * 2,
+            position_gain=self.reference_position_gain,
+            tracking_error_slow_rad=self.tracking_error_slow,
+            tracking_error_high_rad=self.tracking_error_high,
+            tracking_error_min_velocity_scale=(
+                self.tracking_error_min_velocity_scale),
+            tracking_error_filter_tau=self.tracking_error_filter_tau,
+            target_deadband_rad=self.reference_target_deadband,
+        )
+
+    def _queue_joint_target(
+        self,
+        joints: list[float],
+        *,
+        start_joints: Optional[dict[str, list[float]]] = None,
+    ) -> int:
         with self._motion_condition:
+            if (
+                self.execution_mode == 'stream'
+                and self.reference_shaper_enabled
+            ):
+                if self._reference_shaper is None:
+                    if start_joints is None:
+                        raise ValueError(
+                            'stream reference shaper requires initial joints')
+                    initial = [
+                        *start_joints['left'], *start_joints['right']]
+                    self._reference_shaper = self._new_reference_shaper()
+                    self._reference_shaper.reset(initial, time.monotonic())
+                self._reference_shaper.set_target(
+                    joints,
+                    time.monotonic(),
+                    blend_sec=self.reference_blend_sec,
+                )
             self._pending_joint_target = list(joints)
+            self._last_commanded_joints = list(joints)
             self._pending_sequence += 1
             sequence = self._pending_sequence
             self._motion_condition.notify_all()
@@ -1351,6 +1490,10 @@ class NeroBimanualVlaBridge(Node):
             self._motion_fault_reason = None
             self._watchdog_fired = False
             self._last_action_mono = 0.0
+            self._reference_shaper = None
+            self._last_stream_reference = None
+            self._last_commanded_joints = None
+            self._stream_timing.clear()
             self._trajectory_status = {
                 'state': 'idle',
                 'updated_mono': time.monotonic(),
@@ -1496,14 +1639,48 @@ class NeroBimanualVlaBridge(Node):
                 return False
         return True
 
-    def _publish_stream_command(self, joints: list[float]) -> None:
+    def _publish_stream_command(
+        self,
+        joints: list[float],
+        velocity: Optional[list[float]] = None,
+        acceleration: Optional[list[float]] = None,
+    ) -> None:
         stamp = self.get_clock().now().to_msg()
         for side, offset in (('left', 0), ('right', 7)):
             message = JointState()
             message.header.stamp = stamp
             message.name = list(LOCAL_JOINT_NAMES)
             message.position = list(joints[offset:offset + 7])
+            if velocity is not None:
+                message.velocity = list(velocity[offset:offset + 7])
+            if acceleration is not None:
+                message.effort = list(acceleration[offset:offset + 7])
             self._control_command_publishers[side].publish(message)
+
+    def _measured_stream_joints(self) -> Optional[list[float]]:
+        with self._lock:
+            left = self._feedback['left']['joints']
+            right = self._feedback['right']['joints']
+        if left is None or right is None:
+            return None
+        return [*left, *right]
+
+    @staticmethod
+    def _sleep_until(deadline: float) -> None:
+        """Sleep until a monotonic deadline with a short final spin.
+
+        Python has no hard real-time guarantee, but avoiding a coarse
+        ``sleep(delta)`` for the final sub-millisecond window reduces command
+        period jitter without requiring RT scheduling privileges.
+        """
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return
+            if remaining > 0.001:
+                time.sleep(remaining - 0.0005)
+            else:
+                time.sleep(0)
 
     def _stream_worker_loop(self) -> None:
         period = 1.0 / self.stream_command_rate_hz
@@ -1541,16 +1718,31 @@ class NeroBimanualVlaBridge(Node):
             while not self._shutdown.is_set():
                 now = time.monotonic()
                 if now < next_tick:
-                    time.sleep(min(next_tick - now, 0.05))
+                    self._sleep_until(next_tick)
                     continue
 
+                measured_joints = self._measured_stream_joints()
                 with self._motion_condition:
                     if self._trajectory_abort.is_set():
                         break
                     if self._pending_joint_target is None:
                         break
-                    joints = list(self._pending_joint_target)
                     sequence = self._pending_sequence
+                    if (
+                        self.reference_shaper_enabled
+                        and self._reference_shaper is not None
+                    ):
+                        reference = self._reference_shaper.step(
+                            now, measured_joints)
+                        joints = reference.position
+                        velocity = reference.velocity
+                        acceleration = reference.acceleration
+                    else:
+                        reference = None
+                        joints = list(self._pending_joint_target)
+                        velocity = None
+                        acceleration = None
+
                 with self._lock:
                     last_action_mono = self._last_action_mono
                 if (
@@ -1560,16 +1752,46 @@ class NeroBimanualVlaBridge(Node):
                     self._abort_motion('bimanual stream action feedback timeout')
                     return
                 try:
-                    self._publish_stream_command(joints)
+                    self._publish_stream_command(
+                        joints, velocity=velocity, acceleration=acceleration)
                 except Exception as exc:  # noqa: BLE001
                     self._abort_motion(
                         f'bimanual stream command publish failed: {exc}')
                     return
+                if reference is not None:
+                    with self._motion_condition:
+                        self._last_stream_reference = {
+                            'position': list(reference.position),
+                            'velocity': list(reference.velocity),
+                            'acceleration': list(reference.acceleration),
+                            'target': list(reference.target),
+                            'tracking_error_rad': reference.tracking_error_rad,
+                            'filtered_tracking_error_rad': (
+                                reference.filtered_tracking_error_rad),
+                            'velocity_scale': reference.velocity_scale,
+                            'updated_mono': now,
+                        }
+                timing = self._stream_timing.record(time.monotonic())
                 self._set_trajectory_status(
-                    state='streaming', sequence=sequence)
+                    state='streaming',
+                    sequence=sequence,
+                    reference_shaper=self.reference_shaper_enabled,
+                    tracking_error_rad=(
+                        None if reference is None
+                        else reference.tracking_error_rad),
+                    filtered_tracking_error_rad=(
+                        None if reference is None
+                        else reference.filtered_tracking_error_rad),
+                    velocity_scale=(
+                        None if reference is None
+                        else reference.velocity_scale),
+                    command_timing=timing,
+                )
                 next_tick += period
-                if next_tick < time.monotonic():
-                    next_tick = time.monotonic()
+                now_after = time.monotonic()
+                if next_tick < now_after:
+                    missed = int((now_after - next_tick) / period) + 1
+                    next_tick += missed * period
 
     def _watchdog_tick(self) -> None:
         if self.execution_mode not in ('trajectory', 'stream'):
@@ -1608,6 +1830,31 @@ class NeroBimanualVlaBridge(Node):
         # The explicit WebApp emergency-stop action calls the gripper estop
         # services directly. Latching them here made every subsequent rollout
         # silently unable to grasp until a manual clear_fault.
+
+    def _action_time(
+        self, request: dict[str, Any]
+    ) -> tuple[Optional[float], Optional[float], Optional[str]]:
+        now = time.monotonic()
+        raw = request.get('action_time')
+        if raw is None:
+            return now, 0.0, None
+        try:
+            action_time = float(raw)
+        except (TypeError, ValueError):
+            return None, None, 'action_time must be a finite number'
+        if not math.isfinite(action_time):
+            return None, None, 'action_time must be a finite number'
+        age = now - action_time
+        if age > self.action_stale_timeout:
+            return None, age, (
+                f'stale action dropped: age={age:.3f}s exceeds '
+                f'{self.action_stale_timeout:.3f}s')
+        # Small future timestamps are tolerated because client and bridge use
+        # monotonic clocks independently.  A large future timestamp is invalid.
+        if age < -self.action_stale_timeout:
+            return None, age, (
+                f'invalid future action_time: age={age:.3f}s')
+        return now, age, None
 
     def _dispatch(self, request: dict[str, Any]) -> tuple[dict[str, Any], bytes]:
         command = request.get('cmd')
@@ -1675,6 +1922,18 @@ class NeroBimanualVlaBridge(Node):
                 'images': image_metadata,
             }, bytes(payload)
         if command == 'send_action':
+            action_mono, action_age, action_time_error = self._action_time(request)
+            if action_time_error is not None:
+                return {
+                    'ok': True,
+                    'action': request.get('action'),
+                    'accepted': False,
+                    'executed': False,
+                    'stale': True,
+                    'action_age_sec': action_age,
+                    'mode': self.execution_mode,
+                    'error': action_time_error,
+                }, b''
             try:
                 action = _as_finite_floats(
                     request.get('action'), self.action_size, 'action')
@@ -1706,10 +1965,12 @@ class NeroBimanualVlaBridge(Node):
                 except (TypeError, ValueError) as exc:
                     return {'ok': False, 'error': str(exc)}, b''
                 with self._lock:
-                    self._last_action_mono = time.monotonic()
+                    self._last_action_mono = float(action_mono)
                 self._watchdog_fired = False
                 joint_target = [
                     *joint_targets['left'], *joint_targets['right']]
+                with self._motion_condition:
+                    self._last_commanded_joints = list(joint_target)
                 self.get_logger().info(
                     'Bimanual joint16 action ' +
                     ' '.join(f'{value:+.4f}' for value in applied) +
@@ -1757,7 +2018,8 @@ class NeroBimanualVlaBridge(Node):
                     }
                     result.update(self._send_gripper_widths(widths))
                     return result, b''
-                sequence = self._queue_joint_target(joint_target)
+                sequence = self._queue_joint_target(
+                    joint_target, start_joints=snapshot['joints'])
                 sequence_key = (
                     'stream_sequence'
                     if self.execution_mode == 'stream'
@@ -1783,7 +2045,7 @@ class NeroBimanualVlaBridge(Node):
             except ValueError as exc:
                 return {'ok': False, 'error': str(exc)}, b''
             with self._lock:
-                self._last_action_mono = time.monotonic()
+                self._last_action_mono = float(action_mono)
             self._watchdog_fired = False
             self.get_logger().info(
                 'Bimanual VLA action ' +
@@ -1839,6 +2101,8 @@ class NeroBimanualVlaBridge(Node):
                 }, b''
             joint_target = [
                 *joint_targets['left'], *joint_targets['right']]
+            with self._motion_condition:
+                self._last_commanded_joints = list(joint_target)
             self.get_logger().info(
                 'Bimanual IK target ' +
                 ' '.join(f'{value:+.4f}' for value in joint_target),
@@ -1859,7 +2123,8 @@ class NeroBimanualVlaBridge(Node):
                 result.update(self._send_gripper_commands(applied_poses))
                 return result, b''
 
-            sequence = self._queue_joint_target(joint_target)
+            sequence = self._queue_joint_target(
+                joint_target, start_joints=snapshot['joints'])
             sequence_key = (
                 'stream_sequence'
                 if self.execution_mode == 'stream'

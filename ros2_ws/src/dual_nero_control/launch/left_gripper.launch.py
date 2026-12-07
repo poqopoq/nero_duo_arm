@@ -19,6 +19,10 @@ def generate_launch_description():
     brs = LaunchConfiguration('brs')
     goal_timeout = LaunchConfiguration('goal_timeout_sec')
     feedback_timeout = LaunchConfiguration('feedback_timeout_sec')
+    auto_reconnect = LaunchConfiguration('auto_reconnect')
+    reconnect_interval = LaunchConfiguration('reconnect_interval_sec')
+    reconnect_failure_threshold = LaunchConfiguration(
+        'reconnect_failure_threshold')
     latch_motion_timeout = LaunchConfiguration('latch_motion_timeout')
     cancel_stops_motion = LaunchConfiguration('cancel_stops_motion')
     motion_speed_percent = LaunchConfiguration('motion_speed_percent')
@@ -60,6 +64,15 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'feedback_timeout_sec', default_value='1.0',
             description='Maximum upstream status age during motion'),
+        DeclareLaunchArgument(
+            'auto_reconnect', default_value='true',
+            description='Reopen the CAN transport after USB re-enumeration'),
+        DeclareLaunchArgument(
+            'reconnect_interval_sec', default_value='2.0',
+            description='Delay between automatic reconnect attempts'),
+        DeclareLaunchArgument(
+            'reconnect_failure_threshold', default_value='2',
+            description='Consecutive I/O errors before reconnecting'),
         DeclareLaunchArgument(
             'latch_motion_timeout', default_value='true',
             description='Latch a fault when feedback is lost during motion'),
@@ -134,6 +147,12 @@ def generate_launch_description():
                     goal_timeout, value_type=float),
                 'feedback_timeout_sec': ParameterValue(
                     feedback_timeout, value_type=float),
+                'auto_reconnect': ParameterValue(
+                    auto_reconnect, value_type=bool),
+                'reconnect_interval_sec': ParameterValue(
+                    reconnect_interval, value_type=float),
+                'reconnect_failure_threshold': ParameterValue(
+                    reconnect_failure_threshold, value_type=int),
                 'latch_motion_timeout': ParameterValue(
                     latch_motion_timeout, value_type=bool),
                 'cancel_stops_motion': ParameterValue(

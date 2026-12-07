@@ -93,6 +93,7 @@ class FakeBimanualFeedback(Node):
         super().__init__('fake_bimanual_vla_feedback')
         self.publish_grippers = True
         self.publish_gripper_sides = {'left', 'right'}
+        self.gripper_widths = {'left': 0.09, 'right': 0.09}
         self.gripper_status_values = {
             side: {
                 'state': 'enabled',
@@ -145,7 +146,7 @@ class FakeBimanualFeedback(Node):
 
             if self.publish_grippers and side in self.publish_gripper_sides:
                 gripper = Float32()
-                gripper.data = 0.09
+                gripper.data = self.gripper_widths[side]
                 self.gripper_pubs[side].publish(gripper)
 
                 status = DiagnosticArray()
@@ -301,6 +302,10 @@ class BimanualMotionPipelineTest(unittest.TestCase):
         stream_feedback_timeout: float = 5.0,
         stream_rate_hz: float = 50.0,
         left_gripper_present: bool = True,
+        reference_shaper_enabled: bool = False,
+        gripper_max_m: float = 0.09,
+        max_gripper_step_m: float = 0.02,
+        gripper_feedback_timeout_sec: float = 2.0,
     ):
         self.tempdir = tempfile.TemporaryDirectory(
             prefix='nero-bimanual-vla-motion-test-')
@@ -323,14 +328,19 @@ class BimanualMotionPipelineTest(unittest.TestCase):
             Parameter('stop_service_timeout_sec', value=0.01),
             Parameter('stream_command_rate_hz', value=stream_rate_hz),
             Parameter(
+                'reference_shaper_enabled', value=reference_shaper_enabled),
+            Parameter(
                 'stream_feedback_timeout_sec', value=stream_feedback_timeout),
             Parameter('ik_timeout_sec', value=0.05),
             Parameter('ik_service_timeout_sec', value=0.3),
             Parameter('trajectory_server_timeout_sec', value=0.5),
             Parameter('trajectory_result_timeout_sec', value=1.0),
             Parameter('trajectory_duration_sec', value=0.05),
-            Parameter('gripper_feedback_timeout_sec', value=2.0),
+            Parameter(
+                'gripper_feedback_timeout_sec', value=gripper_feedback_timeout_sec),
             Parameter('left_gripper_present', value=left_gripper_present),
+            Parameter('gripper_max_m', value=gripper_max_m),
+            Parameter('max_gripper_step_m', value=max_gripper_step_m),
         ])
         self.executor = MultiThreadedExecutor(num_threads=6)
         for node in (
@@ -477,9 +487,28 @@ class BimanualMotionPipelineTest(unittest.TestCase):
         self.assertIsNotNone(snapshot)
         self.assertAlmostEqual(snapshot['state'][15], 0.09, places=6)
 
+    def test_joint16_gripper_scale_uses_physical_012_range(self) -> None:
+        self._start(
+            'stream',
+            allow_real_motion=True,
+            allow_gripper_motion=True,
+            schema='joint16',
+            left_gripper_present=False,
+            gripper_max_m=0.12,
+            max_gripper_step_m=1.0,
+        )
+        self.feedback.gripper_widths['right'] = 0.12
+        time.sleep(0.2)
+        response = self.client.request(
+            'send_action', action=_joint16_action(right_width=0.09))
+        self.assertTrue(response['accepted'])
+        self.assertTrue(response['gripper_commanded'])
+        self.assertEqual(response['gripper_positions'], {'right': 248})
+
     def test_joint16_rejects_stale_gripper_width(self) -> None:
         self._start(
-            'dry_run', schema='joint16', observation_timeout=0.2)
+            'dry_run', schema='joint16', observation_timeout=0.2,
+            gripper_feedback_timeout_sec=0.2)
         self.feedback.publish_grippers = False
         time.sleep(0.35)
         response = self.client.request(
@@ -567,6 +596,58 @@ class BimanualMotionPipelineTest(unittest.TestCase):
         self.assertTrue(status['stream']['stream_gate_open'])
         self.assertEqual(self.control_gate.requests['left'][0], True)
         self.assertEqual(self.control_gate.requests['right'][0], True)
+
+    def test_stale_action_is_rejected_before_motion(self) -> None:
+        self._start('dry_run')
+        response = self.client.request(
+            'send_action',
+            action=_rot6d_action(),
+            action_time=time.monotonic() - 1.0,
+        )
+        self.assertFalse(response['accepted'])
+        self.assertTrue(response['stale'])
+        self.assertIn('stale action dropped', response['error'])
+        self.assertFalse(self.trajectory.goal_event.is_set())
+
+    def test_stream_reference_shaper_ramps_toward_target(self) -> None:
+        self._start(
+            'stream',
+            allow_real_motion=True,
+            stream_rate_hz=50.0,
+            reference_shaper_enabled=True,
+        )
+        response = self.client.request('send_action', action=_rot6d_action())
+        self.assertTrue(response['accepted'])
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if len(self.stream_sink.commands['left']) >= 6:
+                break
+            time.sleep(0.01)
+        commands = self.stream_sink.commands['left']
+        self.assertGreaterEqual(len(commands), 6)
+        first = commands[0]['position']
+        last = commands[-1]['position']
+        self.assertLess(abs(first[0]), 0.009)
+        self.assertGreaterEqual(last[0], first[0])
+        self.assertGreater(abs(last[0] - first[0]), 0.0)
+        status = self.client.request('ping')
+        self.assertTrue(status['stream']['reference_shaper_enabled'])
+        self.assertGreater(status['stream']['reference_shaper_rate_hz'], 0.0)
+        self.assertGreaterEqual(status['stream']['command_timing']['samples'], 1)
+        self.assertIn('filtered_tracking_error_rad', status['stream']['last_reference'])
+
+    def test_cartesian_ik_uses_last_command_as_next_seed(self) -> None:
+        self._start('ik_dry_run')
+        first = self.client.request('send_action', action=_rot6d_action())
+        second = self.client.request('send_action', action=_rot6d_action())
+        self.assertTrue(first['accepted'])
+        self.assertTrue(second['accepted'])
+        self.assertEqual(first['joint_target'], [0.01] * 14)
+        self.assertEqual(second['joint_target'], [0.02] * 14)
+        self.assertEqual(
+            list(self.ik.requests[2].ik_request.robot_state.joint_state.position),
+            [0.01] * 14,
+        )
 
     def test_stream_stop_stops_both_sides(self) -> None:
         self._start(

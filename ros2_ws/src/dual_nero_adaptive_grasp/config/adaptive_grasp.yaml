@@ -1,0 +1,106 @@
+/**:
+  ros__parameters:
+    side: right
+    control_rate_hz: 100.0
+
+    # Keep both false until sensor calibration and low-force tests pass.
+    dry_run: true
+    enable_motion: false
+
+    # Empty topic parameters default from side:
+    # /<side>_gripper/tactile/{a,b}, /<side>_gripper/position,
+    # and /<side>_gripper/position_cmd.
+    tactile_a_topic: ""
+    tactile_b_topic: ""
+    position_topic: ""
+    command_topic: ""
+
+    sensor_timeout_sec: 0.03
+    position_timeout_sec: 0.10
+    # 10 seconds at the default 100 Hz control rate.
+    tare_samples: 1000
+    auto_tare_on_start: true
+
+    # The first three channels are Fx,Fy,Fz in newtons. Use full 3D vector
+    # projection instead of selecting one axis as the normal.
+    # Mechanical axes: X=side, Y=root-to-tip, Z=fingertip surface normal.
+    # The sensor installation has no tilt, so the inward normal is exactly -Z.
+    use_vector_projection: true
+    normal_vector_a: [0.0, 0.0, -1.0]
+    normal_vector_b: [0.0, 0.0, -1.0]
+
+    # Legacy single-axis fallback; ignored when use_vector_projection=true.
+    normal_axis_a: 2
+    tangent_axis_a1: 0
+    tangent_axis_a2: 1
+    normal_sign_a: -1.0
+    force_scale_a: 1.0  # N per sensor unit; confirmed already in N
+
+    normal_axis_b: 2
+    tangent_axis_b1: 1
+    tangent_axis_b2: 0
+    normal_sign_b: -1.0
+    force_scale_b: 1.0  # N per sensor unit; confirmed already in N
+
+    contact_threshold_n: 0.30
+    single_side_abort_force_n: 1.00
+    single_side_timeout_sec: 2.00
+    tangential_only_force_n: 1.00
+    tangential_only_timeout_sec: 0.30
+    maximum_force_n: 15.0
+    minimum_force_n: 0.40
+    target_force_n: 2.0
+
+    # Automatically raise the force target while the arm joints are moving.
+    arm_joint_state_topic: /joint_states
+    arm_joint_names: ['__auto__']
+    motion_force_boost_enabled: true
+    motion_joint_velocity_threshold_rad_s: 0.03
+    motion_force_margin: 1.50
+    motion_velocity_filter_tau_sec: 0.08
+    motion_boost_release_delay_sec: 0.50
+    joint_state_timeout_sec: 0.50
+    force_deadband_n: 1.00
+    hold_stable_time_sec: 1.50
+    hold_break_time_sec: 0.50
+    force_overload_margin_n: 0.50
+
+    dx_min_counts: 1
+    dx_max_counts: 2
+    approach_step_counts: 8
+    approach_settle_time_sec: 0.02
+    settle_time_sec: 0.12
+    step_timeout_sec: 1.00
+    position_tolerance_counts: 6
+    max_close_position_counts: 950
+    open_position_threshold_counts: 30
+    open_tolerance_counts: 8
+    release_timeout_sec: 2.0
+
+    force_filter_cutoff_hz: 6.0
+    stiffness_window: 15
+
+    # Slip risk uses max(Ft/Fn) per fingertip.  Vibration is the standard
+    # deviation of Ft divided by mean Fn, not a 1 kHz derivative, so normal
+    # sensor noise does not look like slip.  A risk event must persist for
+    # slip_guard_delay_sec before the force target is increased.
+    slip_ratio_threshold: 0.60
+    slip_ratio_rise_threshold: 0.08
+    slip_vibration_threshold: 0.10
+    slip_normal_drop_threshold_n: 0.50
+    slip_window: 128
+    slip_observe_min_interval_sec: 0.01
+    slip_guard_delay_sec: 0.20
+    slip_fault_timeout_sec: 0.60
+    contact_loss_timeout_sec: 0.60
+
+    # Robust no-slip mode: fixed starting target, increase on confirmed
+    # slip, never reduce automatically, and add margin while moving.
+    slip_force_step_n: 0.50
+    slip_force_margin: 1.25
+    slip_action_cooldown_sec: 0.40
+    min_force_search_enabled: false
+    latch_search_after_slip: false
+    min_force_search_step_n: 0.10
+    min_force_search_interval_sec: 1.00
+    min_force_search_delay_sec: 1.00

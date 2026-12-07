@@ -1,0 +1,27 @@
+opencv_object_detector:
+  ros__parameters:
+    image_topic: /camera_right_wrist/color/image_raw
+    depth_topic: /camera_right_wrist/aligned_depth_to_color/image_raw
+    detection_topic: /pick_flow/object_detection
+    debug_topic: /pick_flow/object_detection/debug
+    object_id: hsv_target
+    # OpenCV HSV ranges. Defaults detect a saturated red/orange object.
+    hsv_lower: [0, 100, 80]
+    hsv_upper: [10, 255, 255]
+    hsv_lower_2: [170, 100, 80]
+    hsv_upper_2: [179, 255, 255]
+    # Normalized grasp zone: x_min, y_min, x_max, y_max.
+    grasp_zone: [0.25, 0.25, 0.75, 0.75]
+    min_area_ratio: 0.005
+
+    # Grasp readiness requires a valid median depth inside the object bbox.
+    # D405 depth must be enabled in all_cameras.launch.py.
+    require_depth: true
+    depth_timeout_sec: 0.20
+    depth_roi_inset_ratio: 0.15
+    # Trigger only near the calibrated grasp depth. This is depth in the
+    # right-wrist camera optical frame, not TCP-to-object distance.
+    target_depth_m: 0.12
+    depth_tolerance_m: 0.015
+    minimum_depth_valid_ratio: 0.50
+    publish_debug: true

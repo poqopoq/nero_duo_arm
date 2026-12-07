@@ -9,9 +9,19 @@ home_position_file="${repo_root}/deployment/config/joint16_home.yaml"
 inference_mode="${JOINT16_INFERENCE_MODE:-rtc_guided}"
 deployment="${JOINT16_DEPLOYMENT:-nero-bimanual-joint16}"
 refill_seconds="${JOINT16_REFILL_SEC:-0.8}"
+reset_duration_s="${JOINT16_RESET_DURATION_SEC:-8.0}"
+reset_settle_timeout_s="${JOINT16_RESET_SETTLE_TIMEOUT_SEC:-60.0}"
 
 if ! awk -v value="${refill_seconds}" 'BEGIN { exit !(value + 0 > 0) }'; then
   echo "JOINT16_REFILL_SEC 必须是正数，当前: ${refill_seconds}" >&2
+  exit 2
+fi
+if ! awk -v value="${reset_duration_s}" 'BEGIN { exit !(value + 0 > 0) }'; then
+  echo "JOINT16_RESET_DURATION_SEC 必须是正数，当前: ${reset_duration_s}" >&2
+  exit 2
+fi
+if ! awk -v value="${reset_settle_timeout_s}" 'BEGIN { exit !(value + 0 > 0) }'; then
+  echo "JOINT16_RESET_SETTLE_TIMEOUT_SEC 必须是正数，当前: ${reset_settle_timeout_s}" >&2
   exit 2
 fi
 
@@ -66,6 +76,8 @@ exec env -u PYTHONPATH -u AMENT_PREFIX_PATH -u CMAKE_PREFIX_PATH \
   --robot.left_wrist_image_width=224 --robot.left_wrist_image_height=224 \
   --robot.right_wrist_image_width=224 --robot.right_wrist_image_height=224 \
   --fps=30 \
+  --reset_duration_s="${reset_duration_s}" \
+  --reset_settle_timeout_s="${reset_settle_timeout_s}" \
   --return_to_initial_position=false \
   --task="${task}" \
   --interactive=true

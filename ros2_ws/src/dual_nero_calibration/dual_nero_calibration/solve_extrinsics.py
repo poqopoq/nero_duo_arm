@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 import cv2
+import yaml
 import numpy as np
 from ament_index_python.packages import get_package_share_directory
 from scipy.spatial.transform import Rotation
@@ -20,7 +21,8 @@ from .common import (
     transform_residual,
     write_extrinsic_yaml,
 )
-from .robust_extrinsic import ransac_eye_in_hand
+from .eye_to_hand import EyeToHandResult, solve_eye_to_hand as solve_eye_to_hand_transform
+from .robust_extrinsic import ransac_eye_in_hand, ransac_eye_to_hand
 
 
 def load_samples(session: Path):
@@ -110,6 +112,48 @@ def solve_eye_in_hand(samples, camera_cfg, method: str = 'PARK'):
     return camera_cfg['parent_frame'], camera_cfg['camera_link_frame'], T_tool_cam_link, trans_rms, rot_rms
 
 
+
+def solve_eye_to_hand(samples, camera_cfg, method: str = 'PARK'):
+    result = solve_eye_to_hand_transform(samples, method=method)
+    T_link_optical = average_transforms(
+        [sample['T_camera_link_optical'] for sample in samples])
+    T_base_camera_link = (
+        result.T_base_camera_optical @ invert_transform(T_link_optical))
+    return (
+        camera_cfg['parent_frame'],
+        camera_cfg['camera_link_frame'],
+        T_base_camera_link,
+        result.translation_rms_m,
+        result.rotation_rms_deg,
+        result,
+    )
+
+
+def format_eye_to_hand_report(result: EyeToHandResult) -> str:
+    lines = [
+        'eye-to-hand board residual table:',
+        f"{'#':>3} {'trans mm':>10} {'rot deg':>10}",
+    ]
+    for index, (translation, rotation) in enumerate(
+            result.residuals_mm_deg):
+        lines.append(
+            f'{index:3d} {translation:10.3f} {rotation:10.4f}')
+    tool_board = result.T_tool_board
+    rpy = Rotation.from_matrix(tool_board[:3, :3]).as_euler('xyz')
+    lines.extend([
+        '',
+        'TOOL_BOARD_TRANSLATION ' + _format_vector(tool_board[:3, 3]),
+        'TOOL_BOARD_RPY_RAD ' + _format_vector(rpy),
+        'TOOL_BOARD_QUATERNION_XYZW ' + _format_vector(
+            Rotation.from_matrix(tool_board[:3, :3]).as_quat()),
+        'TOOL_BOARD_TRANSLATION_RMS_MM ' + format(
+            result.tool_board_translation_rms_m * 1000.0, '.6f'),
+        'TOOL_BOARD_ROTATION_RMS_DEG ' + format(
+            result.tool_board_rotation_rms_deg, '.6f'),
+    ])
+    return '\n'.join(lines)
+
+
 def format_report(samples, tool_camera: np.ndarray) -> str:
     """Per-sample residual table plus same-pose repeatability groups.
 
@@ -193,6 +237,32 @@ def _pose_groups(samples, translation_mm: float = 2.0,
     return lines
 
 
+
+def _write_tool_board_yaml(path: Path, result: EyeToHandResult,
+                           camera_cfg: dict, status: str,
+                           failed_checks) -> None:
+    rotation = Rotation.from_matrix(result.T_tool_board[:3, :3])
+    payload = {
+        'tool_board': {
+            'camera': 'scene',
+            'tool_frame': camera_cfg['tool_frame'],
+            'board_frame': 'calibration_board',
+            'translation': [
+                float(value) for value in result.T_tool_board[:3, 3]],
+            'quaternion_xyzw': [
+                float(value) for value in rotation.as_quat()],
+            'rpy_rad': [float(value) for value in rotation.as_euler('xyz')],
+            'translation_rms_m': result.tool_board_translation_rms_m,
+            'rotation_rms_deg': result.tool_board_rotation_rms_deg,
+            'samples': len(result.residuals_mm_deg),
+            'status': status,
+            'failed_checks': list(failed_checks),
+        }
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('w', encoding='utf-8') as stream:
+        yaml.safe_dump(payload, stream, sort_keys=False)
+
 def _format_vector(values) -> str:
     return '[' + ', '.join(f'{float(value):+.9f}' for value in values) + ']'
 
@@ -210,6 +280,9 @@ def _compare_sessions(samples, other_session: Path, camera_cfg: dict,
     if camera_cfg['mode'] == 'eye_in_hand':
         _, _, other_transform, other_trans, other_rot = solve_eye_in_hand(
             other, camera_cfg, method=args.method)
+    elif camera_cfg['mode'] == 'eye_to_hand':
+        _, _, other_transform, other_trans, other_rot, _ = solve_eye_to_hand(
+            other, camera_cfg, method=args.method)
     else:
         _, _, other_transform, other_trans, other_rot = solve_fixed(
             other, camera_cfg)
@@ -217,8 +290,12 @@ def _compare_sessions(samples, other_session: Path, camera_cfg: dict,
     translation_mm = float(np.linalg.norm(delta[:3, 3])) * 1000.0
     rotation_deg = float(np.degrees(np.linalg.norm(
         Rotation.from_matrix(delta[:3, :3]).as_rotvec())))
-    _, _, _, combined_trans, combined_rot = solve_eye_in_hand(
-        samples + other, camera_cfg, method=args.method)
+    if camera_cfg['mode'] == 'eye_to_hand':
+        _, _, _, combined_trans, combined_rot, _ = solve_eye_to_hand(
+            samples + other, camera_cfg, method=args.method)
+    else:
+        _, _, _, combined_trans, combined_rot = solve_eye_in_hand(
+            samples + other, camera_cfg, method=args.method)
     return {
         'session': str(other_session),
         'translation_mm': translation_mm,
@@ -241,12 +318,18 @@ def main() -> int:
     parser.add_argument('--output', default=None)
     parser.add_argument('--method', default='PARK',
                         choices=('PARK', 'TSAI', 'HORAUD', 'ANDREFF', 'DANIILIDIS'),
-                        help='OpenCV hand-eye method (eye-in-hand only)')
+                        help='OpenCV hand-eye method for eye-in-hand or eye-to-hand')
     parser.add_argument('--min-samples', type=int, default=6,
                         help='Warn when fewer samples were captured')
     parser.add_argument('--max-translation-rms-mm', type=float, default=3.0)
     parser.add_argument('--max-rotation-rms-deg', type=float, default=0.5)
     parser.add_argument('--max-reprojection-rms-px', type=float, default=1.0)
+    parser.add_argument(
+        '--max-board-mount-rms-mm', type=float, default=3.0,
+        help='Eye-to-hand only: maximum board-in-tool translation spread')
+    parser.add_argument(
+        '--max-board-mount-rms-deg', type=float, default=0.5,
+        help='Eye-to-hand only: maximum board-in-tool rotation spread')
     parser.add_argument('--max-agreement-mm', type=float, default=3.0)
     parser.add_argument('--max-agreement-deg', type=float, default=0.3)
     parser.add_argument('--robust', action='store_true',
@@ -265,9 +348,9 @@ def main() -> int:
                              'rotation than this')
     parser.add_argument('--strict', action='store_true',
                         help='Return a non-zero exit code when a threshold fails')
-    parser.add_argument('--report', action='store_true',
-                        help='Print per-sample residuals and same-pose '
-                             'repeatability to diagnose a failing calibration')
+    parser.add_argument(
+        '--report', action='store_true',
+        help='Print per-sample residuals and board/mount consistency details')
     parser.add_argument('--compare', default=None,
                         help='Second session directory. Reports how far two '
                              'independent sessions disagree, which is the '
@@ -280,9 +363,13 @@ def main() -> int:
     session = Path(args.session).expanduser()
     samples = load_samples(session)
 
+    eye_to_hand_result = None
     if camera_cfg['mode'] == 'eye_in_hand':
         parent, child, transform, trans_rms, rot_rms = solve_eye_in_hand(
             samples, camera_cfg, method=args.method)
+    elif camera_cfg['mode'] == 'eye_to_hand':
+        parent, child, transform, trans_rms, rot_rms, eye_to_hand_result = (
+            solve_eye_to_hand(samples, camera_cfg, method=args.method))
     elif camera_cfg['mode'] == 'fixed':
         parent, child, transform, trans_rms, rot_rms = solve_fixed(
             samples, camera_cfg)
@@ -291,24 +378,44 @@ def main() -> int:
 
     robust = None
     if args.robust:
-        if camera_cfg['mode'] != 'eye_in_hand':
-            raise RuntimeError('--robust is only implemented for eye-in-hand')
         try:
-            robust = ransac_eye_in_hand(
-                samples, camera_cfg, minimum=args.robust_min_samples,
-                iterations=args.robust_iterations,
-                max_mm=args.robust_inlier_mm, max_deg=args.robust_inlier_deg,
-                seed=args.robust_seed, method=args.method)
+            if camera_cfg['mode'] == 'eye_in_hand':
+                robust = ransac_eye_in_hand(
+                    samples, camera_cfg, minimum=args.robust_min_samples,
+                    iterations=args.robust_iterations,
+                    max_mm=args.robust_inlier_mm,
+                    max_deg=args.robust_inlier_deg,
+                    seed=args.robust_seed, method=args.method)
+                link_optical = average_transforms(
+                    [sample['T_camera_link_optical'] for sample in samples])
+                transform = robust.transform @ invert_transform(link_optical)
+            elif camera_cfg['mode'] == 'eye_to_hand':
+                robust = ransac_eye_to_hand(
+                    samples, minimum=args.robust_min_samples,
+                    iterations=args.robust_iterations,
+                    max_mm=args.robust_inlier_mm,
+                    max_deg=args.robust_inlier_deg,
+                    seed=args.robust_seed, method=args.method)
+                link_optical = average_transforms(
+                    [sample['T_camera_link_optical'] for sample in samples])
+                transform = (
+                    robust.T_base_camera_optical @
+                    invert_transform(link_optical))
+                inlier_samples = [
+                    samples[index] for index in robust.inliers]
+                eye_to_hand_result = solve_eye_to_hand_transform(
+                    inlier_samples, method=args.method)
+            else:
+                raise RuntimeError(
+                    '--robust is implemented for eye-in-hand and '
+                    'eye-to-hand only')
+            trans_rms = robust.translation_rms_m
+            rot_rms = robust.rotation_rms_deg
         except RuntimeError as error:
             print(f'ERROR {error}')
             print('CALIBRATION FAIL')
             print('NOTE no extrinsic was written from this session')
             return 2
-        link_optical = average_transforms(
-            [sample['T_camera_link_optical'] for sample in samples])
-        transform = robust.transform @ invert_transform(link_optical)
-        trans_rms = robust.translation_rms_m
-        rot_rms = robust.rotation_rms_deg
 
     explicit_output = args.output is not None
     output = Path(
@@ -319,7 +426,7 @@ def main() -> int:
 
     q = Rotation.from_matrix(transform[:3, :3]).as_quat()
     reprojection = reprojection_rms(samples)
-    if camera_cfg['mode'] == 'eye_in_hand':
+    if camera_cfg['mode'] in ('eye_in_hand', 'eye_to_hand'):
         spread_samples = (
             [samples[index] for index in robust.inliers]
             if robust is not None else samples)
@@ -338,6 +445,13 @@ def main() -> int:
             np.isfinite(reprojection)
             and reprojection <= args.max_reprojection_rms_px),
     }
+    if eye_to_hand_result is not None:
+        checks['board_mount_translation'] = (
+            eye_to_hand_result.tool_board_translation_rms_m * 1000.0
+            <= args.max_board_mount_rms_mm)
+        checks['board_mount_rotation'] = (
+            eye_to_hand_result.tool_board_rotation_rms_deg
+            <= args.max_board_mount_rms_deg)
     agreement = None
     if robust is not None:
         checks['inlier_fraction'] = (
@@ -358,12 +472,21 @@ def main() -> int:
         output = output.with_name(
             f'{output.stem}.{session.name}.warn{output.suffix}')
     failed = [name for name, ok in checks.items() if not ok]
+    tool_board_output = None
+    if eye_to_hand_result is not None:
+        tool_board_output = output.with_name(
+            f'{args.camera}_tool_board.yaml')
+        _write_tool_board_yaml(
+            tool_board_output, eye_to_hand_result, camera_cfg,
+            'PASS' if passed else 'WARN', failed)
     write_extrinsic_yaml(
         output, args.camera, parent, child, transform,
         len(samples), trans_rms, rot_rms,
         status='PASS' if passed else 'WARN', failed_checks=failed)
 
     print(f'OUTPUT {output}')
+    if tool_board_output is not None:
+        print(f'TOOL_BOARD_OUTPUT {tool_board_output}')
     print(f'PARENT {parent}')
     print(f'CHILD {child}')
     print('TRANSLATION', _format_vector(transform[:3, 3]))
@@ -409,8 +532,10 @@ def main() -> int:
             link_optical = average_transforms(
                 [sample['T_camera_link_optical'] for sample in samples])
             print(format_report(samples, transform @ link_optical))
+        elif camera_cfg['mode'] == 'eye_to_hand' and eye_to_hand_result is not None:
+            print(format_eye_to_hand_report(eye_to_hand_result))
         else:
-            print('report is only available for eye-in-hand cameras')
+            print('report is not available for this camera mode')
     if args.strict and not passed:
         return 2
     return 0

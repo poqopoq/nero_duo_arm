@@ -90,6 +90,9 @@ class OmniPickerNode(Node):
         self.declare_parameter('tactile_combined_query', True)
         self.declare_parameter('feedback_timeout_sec', 1.0)
         self.declare_parameter('receive_timeout_sec', 0.025)
+        self.declare_parameter('auto_reconnect', True)
+        self.declare_parameter('reconnect_interval_sec', 2.0)
+        self.declare_parameter('reconnect_failure_threshold', 2)
         self.declare_parameter('status_rate', 20.0)
         self.declare_parameter('goal_timeout_sec', 10.0)
         self.declare_parameter('latch_motion_timeout', True)
@@ -166,6 +169,11 @@ class OmniPickerNode(Node):
             gp('tactile_combined_query').value)
         self._feedback_timeout = float(gp('feedback_timeout_sec').value)
         self._receive_timeout = float(gp('receive_timeout_sec').value)
+        self._auto_reconnect = bool(gp('auto_reconnect').value)
+        self._reconnect_interval = float(
+            gp('reconnect_interval_sec').value)
+        self._reconnect_failure_threshold = int(
+            gp('reconnect_failure_threshold').value)
         self._status_rate = float(gp('status_rate').value)
         self._goal_timeout = float(gp('goal_timeout_sec').value)
         self._latch_motion_timeout = bool(
@@ -227,8 +235,12 @@ class OmniPickerNode(Node):
         self._state_lock = threading.RLock()
         self._stop_event = threading.Event()
         self._transport = None
+        self._transport_connected = False
+        self._transport_fault_active = False
         self._io_thread: Optional[threading.Thread] = None
         self._adapter_error: Optional[str] = None
+        self._reconnect_attempts = 0
+        self._next_reconnect_monotonic = 0.0
         self._target_position: Optional[int] = None
         self._position: Optional[int] = None
         self._position_byte: Optional[int] = None
@@ -340,7 +352,11 @@ class OmniPickerNode(Node):
         )
         self.add_on_set_parameters_callback(self._on_set_parameters)
 
-        self._open_transport()
+        transport_ready = self._open_transport()
+        if not transport_ready:
+            self._mark_transport_failure(
+                f'{self._transport_kind} transport unavailable: '
+                f'{self._adapter_error}', log_error=True)
         self._io_thread = threading.Thread(
             target=self._io_loop, name=f'{self._side}-op3-canfd',
             daemon=True)
@@ -351,12 +367,18 @@ class OmniPickerNode(Node):
         mode = (
             'RS485' if self._transport_kind == 'rs485'
             else ('CAN-FD' if self._can_fd else 'CAN'))
-        self.get_logger().info(
-            f'{self._side} OmniPicker 3 ready: transport={self._transport_kind}, '
-            f'endpoint={endpoint}, mode={mode}, id={self._device_id}, '
-            f'bitrate={self._bitrate}, data_bitrate='
-            f'{self._data_bitrate if self._can_fd else "n/a"}, '
-            f'allow_motion={self._allow_motion}')
+        if transport_ready:
+            self.get_logger().info(
+                f'{self._side} OmniPicker 3 ready: '
+                f'transport={self._transport_kind}, endpoint={endpoint}, '
+                f'mode={mode}, id={self._device_id}, '
+                f'bitrate={self._bitrate}, data_bitrate='
+                f'{self._data_bitrate if self._can_fd else "n/a"}, '
+                f'allow_motion={self._allow_motion}')
+        else:
+            self.get_logger().warn(
+                f'{self._side} OmniPicker 3 transport unavailable at startup; '
+                f'auto_reconnect={self._auto_reconnect}')
 
     def _validate_runtime_configuration(self) -> None:
         if not 1 <= self._device_id <= 0x7FF:
@@ -377,6 +399,10 @@ class OmniPickerNode(Node):
             raise ValueError('tactile_rate must be positive')
         if self._receive_timeout < 0.0:
             raise ValueError('receive_timeout_sec must be non-negative')
+        if self._reconnect_interval <= 0.0:
+            raise ValueError('reconnect_interval_sec must be positive')
+        if self._reconnect_failure_threshold < 1:
+            raise ValueError('reconnect_failure_threshold must be >= 1')
         if self._feedback_timeout <= 0.0 or self._goal_timeout <= 0.0:
             raise ValueError('timeouts must be positive')
         self._validate_motion_percentages(
@@ -398,9 +424,10 @@ class OmniPickerNode(Node):
             if not 1 <= value <= 100:
                 raise ValueError(f'{name} must be 1..100')
 
-    def _open_transport(self) -> None:
+    def _open_transport(self) -> bool:
+        transport = None
         try:
-            self._transport = make_transport(
+            transport = make_transport(
                 self._transport_kind,
                 port=self._port,
                 device_id=self._device_id,
@@ -413,16 +440,104 @@ class OmniPickerNode(Node):
                 brs=self._brs,
                 save_params=self._save_params,
             )
-            self._transport.open()
-            self._adapter_error = None
+            transport.open()
         except (CanTransportError, OSError, ZqwlError, ValueError) as exc:
-            self._transport = None
+            if transport is not None:
+                try:
+                    transport.close()
+                except Exception:
+                    pass
+            with self._state_lock:
+                self._transport_connected = False
             self._adapter_error = str(exc)
-            self._set_fault(
-                f'{self._transport_kind} transport unavailable: {exc}')
-            self.get_logger().error(
-                f'Cannot initialize OmniPicker 3 {self._transport_kind} '
-                f'transport: {exc}')
+            return False
+
+        with self._io_lock:
+            old_transport = self._transport
+            self._transport = transport
+            self._transport_connected = True
+        if old_transport is not None and old_transport is not transport:
+            try:
+                old_transport.close()
+            except Exception:
+                pass
+        self._adapter_error = None
+        self._io_error_count = 0
+        return True
+
+    def _is_transport_connected(self) -> bool:
+        return self._transport is not None and self._transport_connected
+
+    def _discard_transport(self) -> None:
+        with self._io_lock:
+            transport = self._transport
+            self._transport = None
+            self._transport_connected = False
+        if transport is not None:
+            try:
+                transport.close()
+            except Exception:
+                pass
+
+    def _mark_transport_failure(
+            self, reason: str, *, log_error: bool) -> None:
+        with self._state_lock:
+            self._transport_connected = False
+            self._transport_fault_active = True
+            self._adapter_error = reason
+        self._set_fault(reason, log=log_error)
+
+    def _attempt_transport_reconnect(self, now: float) -> bool:
+        if (not self._auto_reconnect or self._is_transport_connected()
+                or now < self._next_reconnect_monotonic):
+            return False
+        self._reconnect_attempts += 1
+        self._next_reconnect_monotonic = now + self._reconnect_interval
+        if self._open_transport():
+            self.get_logger().info(
+                f'OmniPicker {self._transport_kind} transport reconnected '
+                f'after {self._reconnect_attempts} attempt(s); '
+                f'waiting for fresh feedback')
+            return True
+        reason = (
+            f'{self._transport_kind} transport unavailable: '
+            f'{self._adapter_error}')
+        self._mark_transport_failure(reason, log_error=False)
+        self.get_logger().warn(
+            f'Reconnect attempt {self._reconnect_attempts} failed: '
+            f'{self._adapter_error}; retrying in '
+            f'{self._reconnect_interval:.1f}s')
+        return False
+
+    def _record_transport_error(
+            self, exc: Exception, operation: str) -> None:
+        self._io_error_count += 1
+        if self._io_error_count < self._reconnect_failure_threshold:
+            return
+        now = time.monotonic()
+        self._discard_transport()
+        self._mark_transport_failure(
+            f'{operation}: {exc}', log_error=True)
+        self._last_io_error_log = now
+        self._reconnect_attempts = 0
+        self._next_reconnect_monotonic = now
+
+    def _mark_transport_recovered(self) -> None:
+        recovered = False
+        with self._state_lock:
+            self._io_error_count = 0
+            if self._transport_fault_active and not self._estop_latched:
+                self._transport_fault_active = False
+                self._fault_reason = None
+                self._last_error = None
+                self._state = (
+                    'ready' if self._allow_motion else 'motion disabled')
+                recovered = True
+        if recovered:
+            self._adapter_error = None
+            self._reconnect_attempts = 0
+            self.get_logger().info(
+                'OmniPicker feedback restored; transport fault cleared')
 
     def _position_to_joint_value(self, position: int) -> float:
         span = self._position_max - self._position_min
@@ -448,14 +563,15 @@ class OmniPickerNode(Node):
         return self._opening_max - ratio * (
             self._opening_max - self._opening_min)
 
-    def _set_fault(self, reason: str) -> None:
+    def _set_fault(self, reason: str, *, log: bool = True) -> None:
         with self._state_lock:
             self._fault_reason = reason
             self._last_error = reason
             self._state = 'fault'
             self._target_position = None
             self._motion_active = False
-        self.get_logger().error(reason)
+        if log:
+            self.get_logger().error(reason)
 
     def _clear_runtime_fault(self) -> None:
         with self._state_lock:
@@ -502,6 +618,7 @@ class OmniPickerNode(Node):
         transport.send(frame)
 
     def _handle_position_query(self, position_raw: int) -> None:
+        self._mark_transport_recovered()
         ratio = min(1.0, max(0.0, position_raw / 4095.0))
         position = int(round(
             self._position_min
@@ -563,6 +680,7 @@ class OmniPickerNode(Node):
     def _handle_status(self, status: OmniPickerStatus) -> None:
         if status.position_byte is None:
             return
+        self._mark_transport_recovered()
         position = position_from_can(
             status.position_byte, self._position_min, self._position_max)
         now = time.monotonic()
@@ -634,9 +752,11 @@ class OmniPickerNode(Node):
             else float('inf'))
         loop_period = min(position_period, tactile_period)
         next_position = time.monotonic()
-        next_tactile = next_position
+        next_tactile = (
+            next_position if self._publish_tactile else float('inf'))
         while not self._stop_event.is_set():
             loop_start = time.monotonic()
+            self._attempt_transport_reconnect(loop_start)
             position_due = loop_start >= next_position
             tactile_due = (
                 self._publish_tactile and loop_start >= next_tactile)
@@ -661,13 +781,9 @@ class OmniPickerNode(Node):
                                 device_id=self._device_id,
                                 channel=self._channel,
                                 brs=self._brs))
-                    self._io_error_count = 0
                 except CanTransportError as exc:
-                    self._io_error_count += 1
-                    if (self._io_error_count >= 3
-                            or loop_start - self._last_io_error_log > 2.0):
-                        self._last_io_error_log = loop_start
-                        self._set_fault(f'CAN-FD send failed: {exc}')
+                    self._record_transport_error(
+                        exc, 'CAN-FD send failed')
             if tactile_due:
                 next_tactile += tactile_period
                 if next_tactile <= loop_start:
@@ -696,10 +812,8 @@ class OmniPickerNode(Node):
                                         fd=True,
                                         brs=self._brs))
                 except CanTransportError as exc:
-                    if loop_start - self._last_io_error_log > 2.0:
-                        self._last_io_error_log = loop_start
-                        self.get_logger().warn(
-                            f'tactile query failed: {exc}')
+                    self._record_transport_error(
+                        exc, 'CAN-FD tactile query failed')
             try:
                 with self._io_lock:
                     transport = self._transport
@@ -722,17 +836,17 @@ class OmniPickerNode(Node):
                     if status is not None:
                         self._handle_status(status)
             except CanTransportError as exc:
-                if loop_start - self._last_io_error_log > 2.0:
-                    self._last_io_error_log = loop_start
-                    self.get_logger().warn(
-                        f'{self._transport_kind} receive failed: {exc}')
+                self._record_transport_error(
+                    exc, f'{self._transport_kind} receive failed')
             with self._state_lock:
                 active = self._motion_active
             if active and not self._feedback_fresh():
                 if self._latch_motion_timeout:
                     self._set_fault(
                         'OmniPicker status feedback timed out during motion')
-            next_wake = min(next_position, next_tactile)
+            next_wake = (
+                min(next_position, next_tactile)
+                if self._publish_tactile else next_position)
             remaining = next_wake - time.monotonic()
             if remaining > 0.0:
                 self._stop_event.wait(min(loop_period, remaining))
@@ -1010,7 +1124,8 @@ class OmniPickerNode(Node):
                 'transport': self._transport_kind,
                 'state': self._state,
                 'enabled': str(self._enabled).lower(),
-                'can_connected': str(self._transport is not None).lower(),
+                'can_connected': str(
+                    self._is_transport_connected()).lower(),
                 'allow_motion': str(self._allow_motion).lower(),
                 'auto_enable_on_command': str(
                     self._auto_enable_on_command).lower(),
@@ -1078,6 +1193,9 @@ class OmniPickerNode(Node):
                     if self._transport_kind in {'zqwl', 'rs485'}
                     else self._can_interface),
                 'adapter_error': self._adapter_error or '',
+                'auto_reconnect': str(self._auto_reconnect).lower(),
+                'reconnect_interval_sec': f'{self._reconnect_interval:.1f}',
+                'reconnect_attempts': str(self._reconnect_attempts),
             }
 
     def _publish_status(self) -> None:
@@ -1100,7 +1218,12 @@ class OmniPickerNode(Node):
         elif values['last_error']:
             message = values['last_error']
         elif values['can_connected'] != 'true':
-            message = 'CAN transport unavailable'
+            if values['auto_reconnect'] == 'true':
+                message = (
+                    f"CAN transport unavailable; reconnecting "
+                    f"(attempt {values['reconnect_attempts']})")
+            else:
+                message = 'CAN transport unavailable'
         elif values['motion_active'] == 'true':
             message = f"moving to {values['motion_target_position']}"
         else:
@@ -1188,6 +1311,7 @@ class OmniPickerNode(Node):
         with self._io_lock:
             transport = self._transport
             self._transport = None
+            self._transport_connected = False
             if transport is None:
                 return
             if self._disable_on_shutdown and hasattr(transport, 'disable'):
