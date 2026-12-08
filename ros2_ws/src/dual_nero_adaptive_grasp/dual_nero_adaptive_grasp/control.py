@@ -148,9 +148,22 @@ def project_pair(
     mapping_a: ForceMapping,
     mapping_b: ForceMapping,
     contact_threshold: float,
+    tangent_deadband: float = 0.0,
 ) -> ForcePair:
+    """Project a pair of six-axis samples into normal/tangential forces.
+
+    ``tangent_deadband`` removes the repeatable no-load tangential residual
+    before contact detection and slip-ratio calculations.  The current OP3
+    fingertips show roughly 0.1 N tangential force while unloaded, even after
+    the six-axis tare; treating that residual as contact would make the slip
+    guard noisy and would hide small real tangential changes.
+    """
+    if not math.isfinite(tangent_deadband) or tangent_deadband < 0.0:
+        raise ValueError('tangent_deadband must be finite and non-negative')
     normal_a, tangent_a = mapping_a.project(sample_a, zero_a)
     normal_b, tangent_b = mapping_b.project(sample_b, zero_b)
+    tangent_a = max(0.0, tangent_a - tangent_deadband)
+    tangent_b = max(0.0, tangent_b - tangent_deadband)
     return ForcePair(
         face_a=FingerForce(normal_a, tangent_a),
         face_b=FingerForce(normal_b, tangent_b),

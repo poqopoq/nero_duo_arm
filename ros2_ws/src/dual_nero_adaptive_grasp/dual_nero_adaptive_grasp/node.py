@@ -224,30 +224,35 @@ class AdaptiveGraspNode(Node):
             ('tangent_axis_a2', 1),
             ('normal_sign_a', -1.0),
             ('force_scale_a', 1.0),
+            ('tangent_noise_floor_n', 0.12),
             ('normal_axis_b', 2),
             ('tangent_axis_b1', 0),
             ('tangent_axis_b2', 1),
             ('normal_sign_b', -1.0),
             ('force_scale_b', 1.0),
-            ('contact_threshold_n', 0.30),
+            ('contact_threshold_n', 0.10),
             ('single_side_abort_force_n', 1.00),
             ('single_side_timeout_sec', 2.00),
             ('tangential_only_force_n', 1.00),
             ('tangential_only_timeout_sec', 0.30),
             ('maximum_force_n', 15.0),
-            ('minimum_force_n', 0.40),
-            ('target_force_n', 4.0),
+            ('minimum_force_n', 0.12),
+            ('target_force_n', 0.20),
             ('arm_joint_state_topic', '/joint_states'),
             ('arm_joint_names', ['__auto__']),
-            ('motion_force_boost_enabled', True),
+            ('motion_force_boost_enabled', False),
             ('motion_joint_velocity_threshold_rad_s', 0.03),
             ('motion_force_margin', 1.50),
             ('motion_velocity_filter_tau_sec', 0.08),
             ('motion_boost_release_delay_sec', 0.50),
             ('joint_state_timeout_sec', 0.50),
-            ('force_deadband_n', 1.00),
-            ('hold_stable_time_sec', 1.50),
-            ('hold_break_time_sec', 0.50),
+            ('force_deadband_n', 0.03),
+            ('hold_stable_time_sec', 0.20),
+            ('hold_break_time_sec', 0.30),
+            ('hold_force_mode', 'mean'),
+            ('hold_min_weak_force_n', 0.10),
+            ('hold_max_asymmetry', 0.75),
+            ('hold_hard_asymmetry', 0.90),
             ('force_overload_margin_n', 0.50),
             ('dx_min_counts', 1),
             ('dx_max_counts', 2),
@@ -271,6 +276,7 @@ class AdaptiveGraspNode(Node):
             ('slip_guard_delay_sec', 0.20),
             ('slip_fault_timeout_sec', 0.60),
             ('contact_loss_timeout_sec', 0.60),
+            ('slip_force_boost_enabled', False),
             ('slip_force_step_n', 0.50),
             ('slip_force_margin', 1.25),
             ('slip_action_cooldown_sec', 0.40),
@@ -314,6 +320,8 @@ class AdaptiveGraspNode(Node):
         self._tangent_axis_a2 = int(gp('tangent_axis_a2').value)
         self._normal_sign_a = float(gp('normal_sign_a').value)
         self._force_scale_a = float(gp('force_scale_a').value)
+        self._tangent_noise_floor = float(
+            gp('tangent_noise_floor_n').value)
         self._normal_axis_b = int(gp('normal_axis_b').value)
         self._tangent_axis_b1 = int(gp('tangent_axis_b1').value)
         self._tangent_axis_b2 = int(gp('tangent_axis_b2').value)
@@ -359,6 +367,10 @@ class AdaptiveGraspNode(Node):
         self._force_deadband = float(gp('force_deadband_n').value)
         self._hold_stable_time = float(gp('hold_stable_time_sec').value)
         self._hold_break_time = float(gp('hold_break_time_sec').value)
+        self._hold_force_mode = str(gp('hold_force_mode').value).strip().lower()
+        self._hold_min_weak_force = float(gp('hold_min_weak_force_n').value)
+        self._hold_max_asymmetry = float(gp('hold_max_asymmetry').value)
+        self._hold_hard_asymmetry = float(gp('hold_hard_asymmetry').value)
         self._force_overload_margin = float(
             gp('force_overload_margin_n').value)
         self._dx_min = int(gp('dx_min_counts').value)
@@ -396,6 +408,8 @@ class AdaptiveGraspNode(Node):
             gp('slip_fault_timeout_sec').value)
         self._contact_loss_timeout = float(
             gp('contact_loss_timeout_sec').value)
+        self._slip_force_boost_enabled = bool(
+            gp('slip_force_boost_enabled').value)
         self._slip_force_step = float(gp('slip_force_step_n').value)
         self._slip_force_margin = float(gp('slip_force_margin').value)
         self._slip_action_cooldown = float(
@@ -424,6 +438,8 @@ class AdaptiveGraspNode(Node):
             raise ValueError('normal signs must be non-zero')
         if self._force_scale_a <= 0.0 or self._force_scale_b <= 0.0:
             raise ValueError('force scales must be positive')
+        if not math.isfinite(self._tangent_noise_floor) or self._tangent_noise_floor < 0.0:
+            raise ValueError('tangent_noise_floor_n must be finite and non-negative')
         if self._contact_threshold <= 0.0:
             raise ValueError('contact_threshold_n must be positive')
         if self._maximum_force <= self._contact_threshold:
@@ -451,6 +467,16 @@ class AdaptiveGraspNode(Node):
             raise ValueError('force_deadband_n must be non-negative')
         if self._hold_stable_time <= 0.0 or self._hold_break_time <= 0.0:
             raise ValueError('hold stability windows must be positive')
+        if self._hold_force_mode not in {'min', 'mean'}:
+            raise ValueError("hold_force_mode must be 'min' or 'mean'")
+        if not 0.0 <= self._hold_max_asymmetry <= 1.0:
+            raise ValueError('hold_max_asymmetry must be in [0, 1]')
+        if not self._hold_max_asymmetry <= self._hold_hard_asymmetry <= 1.0:
+            raise ValueError(
+                'hold_hard_asymmetry must be >= hold_max_asymmetry and <= 1')
+        if not 0.0 <= self._hold_min_weak_force <= self._target_force:
+            raise ValueError(
+                'hold_min_weak_force_n must be between 0 and target_force_n')
         if self._dx_min <= 0 or self._dx_max < self._dx_min:
             raise ValueError('require 0 < dx_min_counts <= dx_max_counts')
         if self._approach_step <= 0:
@@ -600,6 +626,7 @@ class AdaptiveGraspNode(Node):
             self._mapping_a,
             self._mapping_b,
             self._contact_threshold,
+            self._tangent_noise_floor,
         )
 
     def _current_position(self, now: float) -> Optional[int]:
@@ -642,10 +669,9 @@ class AdaptiveGraspNode(Node):
         pair = self._compute_pair(now)
         if pair is not None:
             self._last_pair = pair
-            force, tangent = self._update_filter(pair, now)
+            force = self._update_filter(pair, now)[0]
         else:
             force = self._filtered_normal or 0.0
-            tangent = self._filtered_tangent or 0.0
 
         if self._state in MOTION_STATES and pair is None:
             self._fault('tactile_timeout', release=False)
@@ -814,7 +840,11 @@ class AdaptiveGraspNode(Node):
         force: float,
         slip_confirmed: bool,
     ) -> bool:
-        if not slip_confirmed or not self._slip_increase_armed:
+        if (
+            not self._slip_force_boost_enabled
+            or not slip_confirmed
+            or not self._slip_increase_armed
+        ):
             return False
         previous = self._target_controller.target
         current = self._target_controller.update(
@@ -833,6 +863,25 @@ class AdaptiveGraspNode(Node):
             return True
         return False
 
+    def _hold_force(self, pair: ForcePair) -> float:
+        if self._hold_force_mode == 'mean':
+            return pair.mean_normal
+        return pair.normal
+
+    def _hold_ready(self, pair: ForcePair, force: float, target: float) -> bool:
+        if not pair.both_contact:
+            return False
+        if self._hold_force_mode != 'mean':
+            return abs(force - target) <= self._force_deadband
+        if min(pair.face_a.normal, pair.face_b.normal) < self._hold_min_weak_force:
+            return False
+        if pair.asymmetry > self._hold_max_asymmetry:
+            if pair.asymmetry <= self._hold_hard_asymmetry:
+                self.get_logger().debug(
+                    f'holding despite asymmetric contact: {pair.asymmetry:.3f}')
+            return False
+        return abs(force - target) <= self._force_deadband
+
     def _process_force_ramp(
         self,
         now: float,
@@ -842,12 +891,14 @@ class AdaptiveGraspNode(Node):
         slip: SlipSnapshot,
     ) -> None:
         target = self._effective_target_force()
-        if abs(force - target) <= self._force_deadband:
+        hold_force = self._hold_force(pair)
+        if self._hold_ready(pair, hold_force, target):
             self._slip_increase_armed = True
         slip_confirmed = self._confirmed_slip(now, pair, slip)
         self._raise_target_for_slip(now, force, slip_confirmed)
         target = self._effective_target_force()
-        if abs(force - target) <= self._force_deadband:
+        hold_force = self._hold_force(pair)
+        if self._hold_ready(pair, hold_force, target):
             if self._force_in_band_since is None:
                 self._force_in_band_since = now
             if now - self._force_in_band_since >= self._hold_stable_time:
@@ -859,7 +910,7 @@ class AdaptiveGraspNode(Node):
         self._last_stiffness = self._stiffness.estimate()
         decision = self._step_controller.decide(
             position,
-            force,
+            hold_force,
             target,
             self._last_stiffness,
         )
@@ -895,14 +946,15 @@ class AdaptiveGraspNode(Node):
         self._contact_lost_since = None
 
         target = self._effective_target_force()
-        at_target = abs(force - target) <= self._force_deadband
+        hold_force = self._hold_force(pair)
+        at_target = self._hold_ready(pair, hold_force, target)
         if at_target:
             self._slip_increase_armed = True
         slip_confirmed = self._confirmed_slip(now, pair, slip)
         previous_base = self._target_controller.target
         self._raise_target_for_slip(now, force, slip_confirmed)
         target = self._effective_target_force()
-        at_target = abs(force - target) <= self._force_deadband
+        at_target = self._hold_ready(pair, hold_force, target)
 
         if slip_confirmed and (
             self._target_controller.target
@@ -925,7 +977,7 @@ class AdaptiveGraspNode(Node):
         search_at_target = at_target and not self._motion_active
         new_target = self._target_controller.update(
             now,
-            force,
+            hold_force,
             search_at_target,
             slip_confirmed,
         )
@@ -1217,6 +1269,10 @@ class AdaptiveGraspNode(Node):
             KeyValue(key='normal_force_b',
                      value=f'{pair.face_b.normal:.4f}' if pair else 'nan'),
             KeyValue(key='tangential_force', value=f'{tangent:.4f}'),
+            KeyValue(key='tangent_noise_floor_n',
+                     value=f'{self._tangent_noise_floor:.4f}'),
+            KeyValue(key='both_contact',
+                     value=str(pair.both_contact).lower() if pair else 'false'),
             KeyValue(key='friction_ratio',
                      value=f'{pair.max_ratio:.4f}' if pair else 'nan'),
             KeyValue(key='force_asymmetry',
@@ -1227,6 +1283,12 @@ class AdaptiveGraspNode(Node):
             KeyValue(key='fx_b', value=f'{self._raw_force_component("b", 0):.4f}'),
             KeyValue(key='fy_b', value=f'{self._raw_force_component("b", 1):.4f}'),
             KeyValue(key='fz_b', value=f'{self._raw_force_component("b", 2):.4f}'),
+            KeyValue(key='hold_force', value=f'{self._hold_force(pair):.4f}' if pair else 'nan'),
+            KeyValue(key='hold_force_mode', value=self._hold_force_mode),
+            KeyValue(key='hold_min_weak_force_n',
+                     value=f'{self._hold_min_weak_force:.4f}'),
+            KeyValue(key='hold_max_asymmetry', value=f'{self._hold_max_asymmetry:.4f}'),
+            KeyValue(key='hold_hard_asymmetry', value=f'{self._hold_hard_asymmetry:.4f}'),
             KeyValue(key='target_force', value=f'{target:.4f}'),
             KeyValue(key='base_target_force', value=f'{base_target:.4f}'),
             KeyValue(key='last_stable_force',
@@ -1244,6 +1306,8 @@ class AdaptiveGraspNode(Node):
             KeyValue(key='slip_risk', value=str(slip.risk).lower()),
             KeyValue(key='slip_increase_armed',
                      value=str(self._slip_increase_armed).lower()),
+            KeyValue(key='slip_force_boost_enabled',
+                     value=str(self._slip_force_boost_enabled).lower()),
             KeyValue(key='position',
                      value=str(position) if position is not None else 'unknown'),
             KeyValue(key='command_position',

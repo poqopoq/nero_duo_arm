@@ -64,6 +64,117 @@ def test_force_pair_rejects_single_finger_contact_for_slip_ratio() -> None:
     assert pair.max_ratio == 0.0
 
 
+def test_force_pair_tangent_deadband_removes_no_load_residual() -> None:
+    mapping = ForceMapping(2, 0, 1)
+    pair = project_pair(
+        [3.0, 4.0, 5.0, 0.0, 0.0, 0.0],
+        [3.0, 4.0, 5.0, 0.0, 0.0, 0.0],
+        [0.0] * 6,
+        [0.0] * 6,
+        mapping,
+        mapping,
+        contact_threshold=0.5,
+        tangent_deadband=4.5,
+    )
+    assert pair.face_a.tangent == pytest.approx(0.5)
+    assert pair.face_b.tangent == pytest.approx(0.5)
+    assert pair.tangent == pytest.approx(0.5)
+
+
+def test_force_pair_tangent_deadband_clamps_small_residual_to_zero() -> None:
+    mapping = ForceMapping(2, 0, 1)
+    pair = project_pair(
+        [0.06, 0.08, 2.0, 0.0, 0.0, 0.0],
+        [0.06, 0.08, 2.0, 0.0, 0.0, 0.0],
+        [0.0] * 6,
+        [0.0] * 6,
+        mapping,
+        mapping,
+        contact_threshold=0.5,
+        tangent_deadband=0.12,
+    )
+    assert pair.tangent == pytest.approx(0.0)
+
+
+def test_force_pair_mean_normal_and_asymmetry_for_hold() -> None:
+    mapping = ForceMapping(2, 0, 1)
+    pair = project_pair(
+        [0.0, 0.0, 0.208, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.305, 0.0, 0.0, 0.0],
+        [0.0] * 6,
+        [0.0] * 6,
+        mapping,
+        mapping,
+        contact_threshold=0.10,
+    )
+    assert pair.both_contact
+    assert pair.mean_normal == pytest.approx(0.2565)
+    assert pair.asymmetry < 0.50
+
+
+def test_force_pair_mean_normal_rejects_strongly_one_sided_contact() -> None:
+    mapping = ForceMapping(2, 0, 1)
+    pair = project_pair(
+        [0.0, 0.0, 0.05, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.35, 0.0, 0.0, 0.0],
+        [0.0] * 6,
+        [0.0] * 6,
+        mapping,
+        mapping,
+        contact_threshold=0.10,
+    )
+    assert not pair.both_contact
+    assert pair.mean_normal == pytest.approx(0.20)
+    assert pair.asymmetry > 0.50
+
+
+def test_off_center_pair_can_satisfy_mean_hold_thresholds() -> None:
+    mapping = ForceMapping(2, 0, 1)
+    pair = project_pair(
+        [0.0, 0.0, 0.112, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.267, 0.0, 0.0, 0.0],
+        [0.0] * 6,
+        [0.0] * 6,
+        mapping,
+        mapping,
+        contact_threshold=0.10,
+    )
+    assert pair.both_contact
+    assert pair.mean_normal == pytest.approx(0.1895)
+    assert pair.asymmetry == pytest.approx(0.5805, abs=1e-4)
+    assert min(pair.face_a.normal, pair.face_b.normal) >= 0.10
+    assert pair.asymmetry <= 0.75
+
+
+def test_weak_side_below_minimum_is_not_a_valid_hold() -> None:
+    mapping = ForceMapping(2, 0, 1)
+    pair = project_pair(
+        [0.0, 0.0, 0.08, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.32, 0.0, 0.0, 0.0],
+        [0.0] * 6,
+        [0.0] * 6,
+        mapping,
+        mapping,
+        contact_threshold=0.10,
+    )
+    assert pair.mean_normal == pytest.approx(0.20)
+    assert min(pair.face_a.normal, pair.face_b.normal) < 0.10
+
+
+def test_hard_asymmetry_detects_severe_single_sided_loading() -> None:
+    mapping = ForceMapping(2, 0, 1)
+    pair = project_pair(
+        [0.0, 0.0, 0.03, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.40, 0.0, 0.0, 0.0],
+        [0.0] * 6,
+        [0.0] * 6,
+        mapping,
+        mapping,
+        contact_threshold=0.10,
+    )
+    assert pair.asymmetry > 0.90
+
+
 def test_stiffness_estimator_recovers_known_slope() -> None:
     estimator = StiffnessEstimator(window_size=5, minimum_span=1.0)
     for position, force in [(10, 0.5), (12, 2.5), (14, 4.5), (16, 6.5)]:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-from io import BytesIO
 import json
 import threading
 import time
@@ -18,7 +17,13 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
+from std_srvs.srv import Trigger
 
+from .deformation_core import (
+    DeformationConfig,
+    DeformationTracker,
+    measure_mask_shape,
+)
 from .sam_core import (
     draw_sam_overlay,
     mask_stats,
@@ -46,6 +51,7 @@ class SamObjectDetector(Node):
         self.declare_parameter('max_rate_hz', 1.0)
         self.declare_parameter('jpeg_quality', 85)
         self.declare_parameter('object_id', 'sam_object')
+        self.declare_parameter('segmentation_source', 'sam2')
         self.declare_parameter('grasp_zone', [0.25, 0.25, 0.75, 0.75])
         self.declare_parameter('min_area_ratio', 0.005)
         self.declare_parameter('target_depth_m', 0.12)
@@ -53,6 +59,14 @@ class SamObjectDetector(Node):
         self.declare_parameter('minimum_depth_valid_ratio', 0.50)
         self.declare_parameter('depth_stale_sec', 0.25)
         self.declare_parameter('publish_debug', True)
+        self.declare_parameter('deformation_enabled', True)
+        self.declare_parameter('deformation_baseline_samples', 1)
+        self.declare_parameter('deformation_warning_ratio', 0.03)
+        self.declare_parameter('deformation_stop_ratio', 0.06)
+        self.declare_parameter('deformation_confirm_frames', 2)
+        self.declare_parameter('deformation_smoothing_alpha', 0.35)
+        self.declare_parameter('deformation_minimum_confidence', 0.50)
+        self.declare_parameter('deformation_max_area_ratio', 0.15)
 
         gp = self.get_parameter
         self._image_topic = str(gp('image_topic').value)
@@ -64,6 +78,8 @@ class SamObjectDetector(Node):
         self._max_rate = float(gp('max_rate_hz').value)
         self._jpeg_quality = int(gp('jpeg_quality').value)
         self._object_id = str(gp('object_id').value)
+        self._segmentation_source = str(
+            gp('segmentation_source').value)
         self._grasp_zone = [float(value) for value in gp('grasp_zone').value]
         self._min_area_ratio = float(gp('min_area_ratio').value)
         self._target_depth = float(gp('target_depth_m').value)
@@ -72,6 +88,23 @@ class SamObjectDetector(Node):
             gp('minimum_depth_valid_ratio').value)
         self._depth_stale = float(gp('depth_stale_sec').value)
         self._publish_debug = bool(gp('publish_debug').value)
+        self._deformation_enabled = bool(
+            gp('deformation_enabled').value)
+        self._deformation_lock = threading.Lock()
+        self._deformation_anchor_px: tuple[int, int] | None = None
+        self._deformation_tracker = DeformationTracker(DeformationConfig(
+            baseline_samples=int(gp('deformation_baseline_samples').value),
+            warning_ratio=float(gp('deformation_warning_ratio').value),
+            stop_ratio=float(gp('deformation_stop_ratio').value),
+            confirm_frames=int(gp('deformation_confirm_frames').value),
+            smoothing_alpha=float(gp('deformation_smoothing_alpha').value),
+            minimum_confidence=float(
+                gp('deformation_minimum_confidence').value),
+        ))
+        self._deformation_max_area_ratio = float(
+            gp('deformation_max_area_ratio').value)
+        if not 0.0 < self._deformation_max_area_ratio <= 1.0:
+            raise ValueError('deformation_max_area_ratio must be in (0, 1]')
         if self._max_rate <= 0.0:
             raise ValueError('max_rate_hz must be positive')
         if self._jpeg_quality < 1 or self._jpeg_quality > 100:
@@ -88,6 +121,9 @@ class SamObjectDetector(Node):
 
         self._detection_pub = self.create_publisher(
             String, self._detection_topic, 10)
+        self.create_service(
+            Trigger, '~/reset_deformation_baseline',
+            self._on_reset_deformation_baseline)
         self._debug_pub = self.create_publisher(Image, self._debug_topic, 2)
         self.create_subscription(
             Image, self._image_topic, self._on_color, qos_profile_sensor_data)
@@ -100,7 +136,19 @@ class SamObjectDetector(Node):
             f'SAM detector ready: image={self._image_topic}, '
             f'depth={self._depth_topic}, sam={self._sam_endpoint}, '
             f'target_depth={self._target_depth:.3f}±'
-            f'{self._depth_tolerance:.3f}m, max_rate={self._max_rate:.2f}Hz')
+            f'{self._depth_tolerance:.3f}m, max_rate={self._max_rate:.2f}Hz, '
+            f'deformation={str(self._deformation_enabled).lower()}')
+
+    def _on_reset_deformation_baseline(
+        self, _request: Trigger.Request, response: Trigger.Response
+    ) -> Trigger.Response:
+        with self._deformation_lock:
+            self._deformation_tracker.reset()
+            self._deformation_anchor_px = None
+        response.success = True
+        response.message = 'visual deformation baseline reset'
+        self.get_logger().info(response.message)
+        return response
 
     def destroy_node(self) -> bool:
         self._stop.set()
@@ -182,7 +230,13 @@ class SamObjectDetector(Node):
                 self._sleep_remaining(started, period)
                 continue
             prompt = None
-            if depth is not None:
+            prompt_source = 'depth'
+            with self._deformation_lock:
+                anchor = self._deformation_anchor_px
+            if anchor is not None:
+                prompt = anchor
+                prompt_source = 'anchor'
+            elif depth is not None:
                 prompt = select_prompt_from_depth(
                     depth,
                     self._grasp_zone,
@@ -195,6 +249,8 @@ class SamObjectDetector(Node):
                 continue
             try:
                 mask, response = self._call_sam(color, prompt)
+                if self._stop.is_set() or not rclpy.ok():
+                    break
                 stats = mask_stats(
                     mask, self._grasp_zone, self._min_area_ratio)
                 depth_valid, depth_m, depth_valid_ratio = median_depth_in_mask(
@@ -210,9 +266,34 @@ class SamObjectDetector(Node):
                     and depth_valid
                     and depth_in_range
                 )
+                shape = measure_mask_shape(mask, self._min_area_ratio)
+                deformation_mask_valid = bool(
+                    shape is not None
+                    and stats.detected
+                    and stats.in_grasp_zone
+                    and stats.area_ratio <= self._deformation_max_area_ratio
+                )
+                with self._deformation_lock:
+                    if deformation_mask_valid:
+                        deformation = self._deformation_tracker.update(
+                            shape, now, capture_baseline=grasp_ready)
+                        if (
+                            deformation.baseline_ready
+                            and self._deformation_anchor_px is None
+                            and shape is not None
+                        ):
+                            self._deformation_anchor_px = (
+                                int(round(shape.center_px[0])),
+                                int(round(shape.center_px[1])),
+                            )
+                            prompt_source = 'baseline_lock'
+                    else:
+                        deformation = self._deformation_tracker.update(
+                            None, now, capture_baseline=False)
+                        prompt_source = 'anchor_rejected'
                 payload = {
                     'object_id': self._object_id,
-                    'segmentation_source': 'sam',
+                    'segmentation_source': self._segmentation_source,
                     'detected': stats.detected,
                     'in_grasp_zone': stats.in_grasp_zone,
                     'confidence': float(response.get('iou_score', 0.0)),
@@ -220,6 +301,8 @@ class SamObjectDetector(Node):
                     'bbox': list(stats.bbox) if stats.bbox else None,
                     'center_px': list(stats.center_px) if stats.center_px else None,
                     'prompt_px': list(prompt),
+                    'prompt_source': prompt_source,
+                    'deformation_mask_valid': deformation_mask_valid,
                     'depth_m': depth_m,
                     'target_depth_m': self._target_depth,
                     'depth_tolerance_m': self._depth_tolerance,
@@ -231,17 +314,32 @@ class SamObjectDetector(Node):
                     'sam_inference_ms': float(
                         response.get('inference_ms', 0.0)),
                     'grasp_ready': grasp_ready,
+                    'shape': shape.as_dict() if shape is not None else None,
+                    'deformation': deformation.as_dict(),
                 }
                 self._detection_pub.publish(String(data=json.dumps(payload)))
                 if self._publish_debug:
                     overlay = draw_sam_overlay(
                         color, mask, stats, self._grasp_zone,
                         prompt, depth_m, grasp_ready)
+                    deformation_text = (
+                        f'{deformation.state} '
+                        f'deform={deformation.deformation_ratio * 100.0:.1f}% '
+                        f'conf={deformation.confidence:.2f}')
+                    cv2.putText(
+                        overlay, deformation_text, (12, 56),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.65,
+                        (0, 0, 255) if deformation.warning else (0, 255, 0),
+                        2)
                     debug = self._bridge.cv2_to_imgmsg(overlay, encoding='bgr8')
                     debug.header.stamp = self.get_clock().now().to_msg()
                     debug.header.frame_id = 'camera_right_wrist_color_optical_frame'
                     self._debug_pub.publish(debug)
-            except (urllib.error.URLError, TimeoutError, RuntimeError) as exc:
+            except Exception as exc:  # noqa: BLE001
+                # Keep the worker alive across SSH tunnel restarts and transient
+                # remote HTTP failures. The next loop retries automatically.
+                if self._stop.is_set() or not rclpy.ok():
+                    break
                 if now - self._last_worker_error_log > 2.0:
                     self._last_worker_error_log = now
                     self.get_logger().warn(f'SAM unavailable: {exc}')
@@ -249,13 +347,22 @@ class SamObjectDetector(Node):
             self._sleep_remaining(started, period)
 
     def _publish_not_ready(self, reason: str) -> None:
+        with self._deformation_lock:
+            deformation = self._deformation_tracker.snapshot.as_dict()
+        deformation.update({
+            'confidence': 0.0,
+            'warning': False,
+            'stop': False,
+            'state': 'NO_VISIBLE_MASK',
+        })
         payload = {
             'object_id': self._object_id,
-            'segmentation_source': 'sam',
+            'segmentation_source': self._segmentation_source,
             'detected': False,
             'in_grasp_zone': False,
             'grasp_ready': False,
             'reason': reason,
+            'deformation': deformation,
         }
         self._detection_pub.publish(String(data=json.dumps(payload)))
 

@@ -21,6 +21,10 @@ def generate_launch_description() -> LaunchDescription:
     target_force_n = LaunchConfiguration('target_force_n')
     start_sam_service = LaunchConfiguration('start_sam_service')
     sam_python = LaunchConfiguration('sam_python')
+    sam_backend = LaunchConfiguration('sam_backend')
+    sam_device = LaunchConfiguration('sam_device')
+    sam_threads = LaunchConfiguration('sam_threads')
+    sam_mask_selection = LaunchConfiguration('sam_mask_selection')
     sam_model_id = LaunchConfiguration('sam_model_id')
 
     adaptive_share = get_package_share_directory(
@@ -48,9 +52,11 @@ def generate_launch_description() -> LaunchDescription:
             sam_python, sam_service_script,
             '--host', '127.0.0.1',
             '--port', '8765',
+            '--backend', sam_backend,
             '--model-id', sam_model_id,
-            '--device', 'cpu',
-            '--threads', '2',
+            '--mask-selection', sam_mask_selection,
+            '--device', sam_device,
+            '--threads', sam_threads,
         ],
         output='screen',
         condition=IfCondition(start_sam_service),
@@ -81,15 +87,32 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('side', default_value='right'),
         DeclareLaunchArgument('dry_run', default_value='true'),
         DeclareLaunchArgument('enable_motion', default_value='false'),
-        DeclareLaunchArgument('target_force_n', default_value='4.0'),
+        DeclareLaunchArgument('target_force_n', default_value='0.20'),
         DeclareLaunchArgument(
-            'start_sam_service', default_value='true',
-            description='Start the standalone SAM HTTP service'),
+            'start_sam_service', default_value='false',
+            description=(
+                'Start the local SAM HTTP service. Default is false because '
+                'deployment.scripts/remote_sam.sh exposes remote SAM on the '
+                'same 127.0.0.1:8765 endpoint')),
         DeclareLaunchArgument(
-            'sam_python', default_value='/home/work/miniforge3/envs/lerobot/bin/python',
-            description='Python with torch and transformers for SAM'),
+            'sam_python',
+            default_value='/home/work/miniforge3/envs/lerobot/bin/python',
+            description='Local Python with torch and transformers for SAM'),
         DeclareLaunchArgument(
-            'sam_model_id', default_value='facebook/sam-vit-base',
+            'sam_backend', default_value='auto',
+            description='SAM backend: auto, sam, or sam2'),
+        DeclareLaunchArgument(
+            'sam_device', default_value='cpu',
+            description=(
+                'Device for a locally started SAM service: cpu or cuda')),
+        DeclareLaunchArgument(
+            'sam_mask_selection', default_value='auto',
+            description='Mask selection: auto, score, or smallest'),
+        DeclareLaunchArgument(
+            'sam_threads', default_value='8',
+            description='PyTorch CPU threads for local SAM'),
+        DeclareLaunchArgument(
+            'sam_model_id', default_value='facebook/sam2.1-hiera-tiny',
             description='Hugging Face SAM model id'),
         sam_service,
         adaptive,

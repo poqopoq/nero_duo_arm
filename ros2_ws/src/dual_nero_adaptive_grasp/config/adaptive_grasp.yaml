@@ -35,6 +35,10 @@
     tangent_axis_a2: 1
     normal_sign_a: -1.0
     force_scale_a: 1.0  # N per sensor unit; confirmed already in N
+    # OP3 unloaded tangential raw value is about 0.1 N. The six-axis tare
+    # removes its mean, and this deadband removes the remaining run-to-run
+    # residual before contact/slip decisions.
+    tangent_noise_floor_n: 0.12
 
     normal_axis_b: 2
     tangent_axis_b1: 1
@@ -42,27 +46,40 @@
     normal_sign_b: -1.0
     force_scale_b: 1.0  # N per sensor unit; confirmed already in N
 
-    contact_threshold_n: 0.30
+    # Experimental low-force grasp profile: stop near 0.20 N.
+    # Both fingertips must reach 0.10 N to enter contact settling.
+    contact_threshold_n: 0.10
     single_side_abort_force_n: 1.00
     single_side_timeout_sec: 2.00
     tangential_only_force_n: 1.00
     tangential_only_timeout_sec: 0.30
     maximum_force_n: 15.0
-    minimum_force_n: 0.40
-    target_force_n: 2.0
+    minimum_force_n: 0.12
+    target_force_n: 0.20
 
     # Automatically raise the force target while the arm joints are moving.
     arm_joint_state_topic: /joint_states
     arm_joint_names: ['__auto__']
-    motion_force_boost_enabled: true
+    motion_force_boost_enabled: false
     motion_joint_velocity_threshold_rad_s: 0.03
     motion_force_margin: 1.50
     motion_velocity_filter_tau_sec: 0.08
     motion_boost_release_delay_sec: 0.50
     joint_state_timeout_sec: 0.50
-    force_deadband_n: 1.00
-    hold_stable_time_sec: 1.50
-    hold_break_time_sec: 0.50
+    # Hold when both-finger minimum normal force stays within 0.17..0.23 N
+    # for 0.20 s. At 100 Hz this is 20 consecutive control periods.
+    force_deadband_n: 0.03
+    hold_stable_time_sec: 0.20
+    hold_break_time_sec: 0.30
+    # Stop closure on the two-finger mean normal force, while requiring both
+    # fingertips to be in contact and rejecting strongly one-sided contact.
+    hold_force_mode: mean
+    # Require the weaker fingertip to carry at least 0.12 N. Allow normal
+    # off-center tube placement to be asymmetric, but reject severe one-side
+    # loading above 0.90.
+    hold_min_weak_force_n: 0.10
+    hold_max_asymmetry: 0.75
+    hold_hard_asymmetry: 0.90
     force_overload_margin_n: 0.50
 
     dx_min_counts: 1
@@ -96,6 +113,8 @@
 
     # Robust no-slip mode: fixed starting target, increase on confirmed
     # slip, never reduce automatically, and add margin while moving.
+    # Slip diagnosis remains active, but it does not change target force.
+    slip_force_boost_enabled: false
     slip_force_step_n: 0.50
     slip_force_margin: 1.25
     slip_action_cooldown_sec: 0.40

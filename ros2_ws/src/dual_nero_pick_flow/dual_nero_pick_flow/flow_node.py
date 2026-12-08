@@ -6,7 +6,6 @@ import csv
 from datetime import datetime
 import json
 import math
-import os
 from pathlib import Path
 import time
 from typing import Any, Optional
@@ -19,6 +18,8 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from std_msgs.msg import Int32, String
 from std_srvs.srv import Trigger
+
+from .vision_guard import ForceQuietConfig, ForceQuietDetector
 
 
 ACTIVE_STATES = {
@@ -57,6 +58,10 @@ CSV_HEADER = [
     'slip_risk',
     'position',
     'command_position',
+    'visual_deformation_ratio',
+    'visual_deformation_state',
+    'force_quiet',
+    'visual_guard_action',
 ]
 
 
@@ -98,6 +103,18 @@ class PickFlowNode(Node):
         self._record_path = ''
         self._result_summary: dict[str, Any] = {}
         self._auto_shutdown_issued = False
+        self._force_quiet_detector = ForceQuietDetector(ForceQuietConfig(
+            window_sec=self._force_quiet_window,
+            minimum_samples=self._force_quiet_min_samples,
+            normal_span_n=self._force_quiet_normal_span,
+            normal_slope_n_per_s=self._force_quiet_slope,
+            minimum_normal_force_n=self._force_quiet_min_normal,
+            minimum_closure_counts=self._force_quiet_min_closure,
+        ))
+        self._visual_guard_metrics: dict[str, Any] = {}
+        self._visual_guard_triggered = False
+        self._deformation_reset_pending = False
+        self._deformation_reset_done = False
 
         self._move_client = ActionClient(
             self, MoveGroup, self._move_action_name)
@@ -109,6 +126,8 @@ class PickFlowNode(Node):
             Trigger, self._adaptive_start_service)
         self._stop_client = self.create_client(
             Trigger, self._adaptive_stop_service)
+        self._deformation_reset_client = self.create_client(
+            Trigger, self._deformation_reset_service)
 
         self.create_subscription(
             String, self._detection_topic, self._on_detection, 10)
@@ -162,7 +181,20 @@ class PickFlowNode(Node):
             ('detection_topic', '/pick_flow/object_detection'),
             ('detection_timeout_sec', 60.0),
             ('detection_stale_sec', 10.0),
-            ('detection_confirm_frames', 2),
+            ('detection_confirm_frames', 1),
+            ('deformation_reset_service',
+             '/sam_object_detector/reset_deformation_baseline'),
+            ('visual_deformation_guard_enabled', True),
+            ('require_visual_deformation_baseline', True),
+            ('visual_deformation_stale_sec', 2.5),
+            ('visual_baseline_max_age_sec', 120.0),
+            ('visual_deformation_min_confidence', 0.50),
+            ('force_quiet_window_sec', 0.80),
+            ('force_quiet_min_samples', 10),
+            ('force_quiet_normal_span_n', 0.20),
+            ('force_quiet_slope_n_per_s', 0.15),
+            ('force_quiet_min_normal_n', 0.30),
+            ('force_quiet_min_closure_counts', 2.0),
             ('adaptive_state_topic', ''),
             ('adaptive_diagnostics_topic', ''),
             ('gripper_position_topic', ''),
@@ -170,7 +202,7 @@ class PickFlowNode(Node):
             ('adaptive_tare_service', ''),
             ('adaptive_start_service', ''),
             ('adaptive_stop_service', ''),
-            ('adaptive_service_timeout_sec', 5.0),
+            ('adaptive_service_timeout_sec', 30.0),
             ('open_position_tolerance', 12),
             ('grasp_hold_timeout_sec', 20.0),
             ('hold_duration_sec', 0.8),
@@ -211,6 +243,30 @@ class PickFlowNode(Node):
         self._detection_stale = float(gp('detection_stale_sec').value)
         self._detection_confirm_frames = int(
             gp('detection_confirm_frames').value)
+        self._deformation_reset_service = str(
+            gp('deformation_reset_service').value)
+        self._visual_deformation_guard_enabled = bool(
+            gp('visual_deformation_guard_enabled').value)
+        self._require_visual_deformation_baseline = bool(
+            gp('require_visual_deformation_baseline').value)
+        self._visual_deformation_stale = float(
+            gp('visual_deformation_stale_sec').value)
+        self._visual_baseline_max_age = float(
+            gp('visual_baseline_max_age_sec').value)
+        self._visual_deformation_min_confidence = float(
+            gp('visual_deformation_min_confidence').value)
+        self._force_quiet_window = float(
+            gp('force_quiet_window_sec').value)
+        self._force_quiet_min_samples = int(
+            gp('force_quiet_min_samples').value)
+        self._force_quiet_normal_span = float(
+            gp('force_quiet_normal_span_n').value)
+        self._force_quiet_slope = float(
+            gp('force_quiet_slope_n_per_s').value)
+        self._force_quiet_min_normal = float(
+            gp('force_quiet_min_normal_n').value)
+        self._force_quiet_min_closure = float(
+            gp('force_quiet_min_closure_counts').value)
         prefix = f'/{self._side}_adaptive_grasp'
         self._adaptive_state_topic = (
             str(gp('adaptive_state_topic').value) or f'{prefix}/state')
@@ -253,6 +309,21 @@ class PickFlowNode(Node):
             raise ValueError('pre_grasp_joints must contain 7 joint values')
         if self._detection_confirm_frames < 1:
             raise ValueError('detection_confirm_frames must be at least 1')
+        if not 0.0 <= self._visual_deformation_min_confidence <= 1.0:
+            raise ValueError(
+                'visual_deformation_min_confidence must be in [0, 1]')
+        for value in (
+            self._visual_deformation_stale,
+            self._visual_baseline_max_age,
+            self._force_quiet_window,
+            self._force_quiet_normal_span,
+            self._force_quiet_slope,
+        ):
+            if value <= 0.0:
+                raise ValueError(
+                    'visual guard and force-quiet thresholds must be positive')
+        if self._force_quiet_min_samples < 3:
+            raise ValueError('force_quiet_min_samples must be at least 3')
         if self._record_rate <= 0.0:
             raise ValueError('record_rate_hz must be positive')
         for value in (
@@ -297,11 +368,41 @@ class PickFlowNode(Node):
         if values:
             self._diagnostics = values
             self._diagnostics_time = self._now()
+            self._observe_force_quiet(self._diagnostics_time)
             self._record_sample_if_due()
 
     def _on_position(self, message: Int32) -> None:
         self._position = int(message.data)
         self._position_time = self._now()
+
+    def _diag_float(self, key: str) -> Optional[float]:
+        value = self._diagnostics.get(key)
+        if value in (None, '', 'unknown', 'none', 'nan'):
+            return None
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if math.isfinite(parsed) else None
+
+    def _observe_force_quiet(self, now: float) -> None:
+        normal = self._diag_float('normal_force')
+        if normal is None:
+            return
+        command_position = self._diag_float('command_position')
+        self._force_quiet_detector.observe(
+            now, normal, command_position)
+
+    def _idle_position(self) -> Optional[int]:
+        """Return the position that should gate open/release idle states."""
+        if self._dry_run:
+            value = self._diagnostics.get('position')
+            if value not in (None, ''):
+                try:
+                    return int(float(value))
+                except (TypeError, ValueError):
+                    pass
+        return self._position
 
     def _on_run(self, _request, response: Trigger.Response) -> Trigger.Response:
         if self._flow_state in ACTIVE_STATES:
@@ -313,6 +414,7 @@ class PickFlowNode(Node):
             response.message = 'real motion disabled: set enable_motion=true'
             return response
         self._reset_flow()
+        self._reset_deformation_baseline_async()
         self._flow_started_at = self._now()
         if self._move_to_pre_grasp and not self._dry_run:
             self._flow_state = 'WAIT_MOVE_SERVER'
@@ -397,6 +499,11 @@ class PickFlowNode(Node):
         self._record_path = ''
         self._result_summary = {}
         self._auto_shutdown_issued = False
+        self._visual_guard_metrics = {}
+        self._visual_guard_triggered = False
+        self._deformation_reset_pending = False
+        self._deformation_reset_done = False
+        self._force_quiet_detector.reset()
 
     def _arm_deadline(self, timeout: float) -> None:
         self._state_deadline = self._now() + timeout
@@ -437,6 +544,14 @@ class PickFlowNode(Node):
         if self._service_pending:
             self._publish_status(now)
             return
+        if self._deformation_reset_pending:
+            self._try_deformation_baseline_reset()
+        if (
+            self._flow_state in {'WAIT_HOLD', 'HOLD'}
+            and self._check_visual_deformation_guard(now)
+        ):
+            self._publish_status(now)
+            return
         if self._flow_state == 'WAIT_MOVE_SERVER':
             self._poll_move_server(now)
         elif self._flow_state == 'MOVE_PREGRASP':
@@ -462,6 +577,113 @@ class PickFlowNode(Node):
         elif self._flow_state == 'WAIT_RELEASE_IDLE':
             self._poll_release_idle(now)
         self._publish_status(now)
+
+    def _reset_deformation_baseline_async(self) -> None:
+        if not self._visual_deformation_guard_enabled:
+            return
+        self._deformation_reset_pending = True
+        self._deformation_reset_done = False
+        self._try_deformation_baseline_reset()
+
+    def _try_deformation_baseline_reset(self) -> None:
+        if not self._deformation_reset_pending:
+            return
+        if not self._deformation_reset_client.service_is_ready():
+            return
+        self._deformation_reset_pending = False
+        future = self._deformation_reset_client.call_async(Trigger.Request())
+        future.add_done_callback(self._on_deformation_baseline_reset)
+
+    def _on_deformation_baseline_reset(self, future) -> None:
+        try:
+            response = future.result()
+        except Exception as exc:  # noqa: BLE001
+            self.get_logger().warn(
+                f'deformation baseline reset failed: {exc}')
+            return
+        if response is None or not response.success:
+            message = response.message if response is not None else 'no response'
+            self.get_logger().warn(
+                f'deformation baseline reset rejected: {message}')
+            return
+        self._deformation_reset_done = True
+        self.get_logger().info('visual deformation baseline reset acknowledged')
+
+    def _visual_deformation(self) -> dict[str, Any]:
+        value = self._last_detection.get('deformation')
+        return value if isinstance(value, dict) else {}
+
+    def _visual_baseline_ready(self, now: float) -> bool:
+        if not self._deformation_reset_done:
+            return False
+        if now - self._last_detection_time > self._visual_deformation_stale:
+            return False
+        deformation = self._visual_deformation()
+        if not bool(deformation.get('baseline_ready', False)):
+            return False
+        try:
+            confidence = float(deformation.get('confidence', 0.0))
+            age = float(deformation.get('baseline_age_sec', 0.0))
+        except (TypeError, ValueError):
+            return False
+        return (
+            math.isfinite(confidence)
+            and confidence >= self._visual_deformation_min_confidence
+            and math.isfinite(age)
+            and age <= self._visual_baseline_max_age
+        )
+
+    def _check_visual_deformation_guard(self, now: float) -> bool:
+        if (
+            not self._visual_deformation_guard_enabled
+            or not self._deformation_reset_done
+        ):
+            return False
+        if now - self._last_detection_time > self._visual_deformation_stale:
+            return False
+        deformation = self._visual_deformation()
+        if not bool(deformation.get('baseline_ready', False)):
+            return False
+        try:
+            ratio = float(deformation.get('deformation_ratio', 0.0))
+            confidence = float(deformation.get('confidence', 0.0))
+            baseline_age = float(deformation.get('baseline_age_sec', 0.0))
+        except (TypeError, ValueError):
+            return False
+        if (
+            confidence < self._visual_deformation_min_confidence
+            or baseline_age > self._visual_baseline_max_age
+        ):
+            return False
+
+        quiet = self._force_quiet_detector.assess()
+        hard_stop = bool(deformation.get('stop', False))
+        force_plateau_warning = (
+            quiet.quiet and bool(deformation.get('warning', False)))
+        if not hard_stop and not force_plateau_warning:
+            return False
+
+        self._visual_guard_triggered = True
+        self._visual_guard_metrics = {
+            'visual_deformation_ratio': ratio,
+            'visual_deformation_state': deformation.get('state'),
+            'visual_deformation_confidence': confidence,
+            'visual_deformation_hard_stop': hard_stop,
+            'force_quiet': quiet.quiet,
+            'force_quiet_normal_span_n': quiet.normal_span_n,
+            'force_quiet_normal_slope_n_per_s': quiet.normal_slope_n_per_s,
+            'force_quiet_closure_counts': quiet.closure_counts,
+        }
+        reason = (
+            'visual_deformation_hard_stop' if hard_stop
+            else 'visual_deformation_force_plateau')
+        self._visual_guard_metrics['visual_guard_action'] = reason
+        self.get_logger().warn(
+            f'{reason}: deform={ratio:.4f}, conf={confidence:.2f}, '
+            f'force_quiet={quiet.quiet}, normal_span='
+            f'{quiet.normal_span_n:.3f}N, closure={quiet.closure_counts:.1f}')
+        self._fail(reason)
+        return True
 
     def _poll_move_server(self, _now: float) -> None:
         if not self._move_client.server_is_ready():
@@ -536,13 +758,20 @@ class PickFlowNode(Node):
             ready = bool(self._last_detection.get('grasp_ready', False))
         else:
             ready = detected and in_zone
-        if fresh and ready:
+        visual_ready = True
+        if (
+            self._visual_deformation_guard_enabled
+            and self._require_visual_deformation_baseline
+        ):
+            visual_ready = self._visual_baseline_ready(now)
+        if fresh and ready and visual_ready:
             self._detection_frames += 1
         else:
             self._detection_frames = 0
         if self._detection_frames >= self._detection_confirm_frames:
             self.get_logger().info(
-                'object reached grasp position; starting adaptive grasp')
+                'object reached grasp position with visual deformation baseline; '
+                'starting adaptive grasp')
             self._flow_state = 'START_GRASP'
             self._arm_deadline(self._adaptive_service_timeout)
 
@@ -552,8 +781,9 @@ class PickFlowNode(Node):
             self._adaptive_service_timeout)
 
     def _poll_open_idle(self, _now: float) -> None:
-        if self._adaptive_state == 'IDLE' and self._position is not None:
-            if self._position <= self._open_position_tolerance:
+        position = self._idle_position()
+        if self._adaptive_state == 'IDLE' and position is not None:
+            if position <= self._open_position_tolerance:
                 self._flow_state = 'TARE'
                 self._arm_deadline(self._adaptive_service_timeout)
 
@@ -575,6 +805,10 @@ class PickFlowNode(Node):
 
     def _enter_post_calibration(self) -> None:
         if self._require_detection:
+            # The gripper has now reached its final pre-grasp pose.  Capture
+            # the deformation baseline only from this pose, not from frames
+            # seen while the arm was still moving.
+            self._reset_deformation_baseline_async()
             self._flow_state = 'WAIT_DETECTION'
             self._detection_frames = 0
             self._arm_deadline(self._detection_timeout)
@@ -583,6 +817,13 @@ class PickFlowNode(Node):
             self._arm_deadline(self._adaptive_service_timeout)
 
     def _start_adaptive_grasp(self) -> None:
+        if (
+            self._visual_deformation_guard_enabled
+            and self._require_visual_deformation_baseline
+            and not self._visual_baseline_ready(self._now())
+        ):
+            self._fail('visual_deformation_baseline_unavailable')
+            return
         self._begin_recording()
         self._call_service(
             'start', self._start_client, 'WAIT_HOLD',
@@ -623,8 +864,9 @@ class PickFlowNode(Node):
     def _poll_release_idle(self, _now: float) -> None:
         if self._adaptive_state != 'IDLE':
             return
-        if self._position is not None and (
-            self._position > self._open_position_tolerance
+        position = self._idle_position()
+        if position is not None and (
+            position > self._open_position_tolerance
         ):
             return
         self._finish_success()
@@ -693,6 +935,8 @@ class PickFlowNode(Node):
             return
         self._last_record_time = now
         values = self._diagnostics
+        deformation = self._visual_deformation()
+        quiet = self._force_quiet_detector.assess()
         self._record_writer.writerow([
             f'{now:.6f}',
             self._flow_state,
@@ -714,6 +958,10 @@ class PickFlowNode(Node):
             values.get('slip_risk', ''),
             values.get('position', ''),
             values.get('command_position', ''),
+            deformation.get('deformation_ratio', ''),
+            deformation.get('state', ''),
+            str(quiet.quiet).lower(),
+            self._visual_guard_metrics.get('visual_guard_action', ''),
         ])
         self._record_file.flush()
         if self._flow_state == 'HOLD':
@@ -735,6 +983,8 @@ class PickFlowNode(Node):
             summary['force_used_min'] = None
             summary['force_used_max'] = None
         summary['target_force'] = self._diagnostics.get('target_force')
+        summary['visual_deformation'] = self._visual_deformation()
+        summary['visual_guard'] = self._visual_guard_metrics
         summary['csv_path'] = self._record_path
         if self._record_file is not None:
             self._record_file.flush()
@@ -777,6 +1027,9 @@ class PickFlowNode(Node):
             'require_detection': self._require_detection,
             'normal_force': self._diagnostics.get('normal_force'),
             'target_force': self._diagnostics.get('target_force'),
+            'visual_deformation': self._visual_deformation(),
+            'force_quiet': self._force_quiet_detector.snapshot.__dict__,
+            'visual_guard': self._visual_guard_metrics,
             'force_used_mean': self._result_summary.get('force_used_mean'),
             'csv_path': self._record_path,
             'dry_run': self._dry_run,

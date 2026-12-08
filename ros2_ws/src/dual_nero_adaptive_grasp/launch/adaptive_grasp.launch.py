@@ -29,7 +29,7 @@ def generate_launch_description() -> LaunchDescription:
             'enable_motion', default_value='false',
             description='Allow publishing position_cmd when dry_run=false'),
         DeclareLaunchArgument(
-            'target_force_n', default_value='4.0',
+            'target_force_n', default_value='0.20',
             description='Initial normal force target in calibrated units'),
         DeclareLaunchArgument(
             'params_file', default_value=default_params_file,

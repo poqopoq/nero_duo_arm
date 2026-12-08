@@ -12,6 +12,7 @@
 → 物体满足 grasp_ready
 → 原地闭合夹爪
 → 自适应力控
+→ 视觉形变监督 + 力平台联合判断
 → HOLD 持续夹紧
 → 等待 /dual_nero_pick_flow/release
 → 松开夹爪
@@ -126,7 +127,63 @@ normal_vector_a: [0.0, 0.0, -1.0]
 normal_vector_b: [0.0, 0.0, -1.0]
 force_scale_a: 1.0
 force_scale_b: 1.0
+tangent_noise_floor_n: 0.12
 ```
+
+空载时切向原始值约有 `0.1 N`。流程先做六轴调零，再用切向死区消除残余偏置；
+视觉力平台判断只看法向力，不会把 0.1 N 的切向空载值当作夹紧进展。
+
+### 2.4 视觉形变监督
+
+文件：
+
+```text
+ros2_ws/src/dual_nero_pick_flow/config/sam_detector.yaml
+ros2_ws/src/dual_nero_pick_flow/config/pick_flow.yaml
+```
+
+SAM detector 在物体首次满足 `grasp_ready` 时即锁定并建立无载基线；
+之后持续把当前 mask 的旋转不变几何与基线比较：
+
+- short-side 收缩率：纸筒被夹扁时最直接的指标；
+- aspect-ratio 增长：用于识别截面椭圆化；
+- mask 面积变化：低权重辅助识别局部凹陷/压溃；
+- confidence：mask 面积异常或轮廓缺失时降低，低置信度不触发。
+
+默认采用“一次合格即开始夹取”模式，`detection_confirm_frames=1`、
+`deformation_baseline_samples=1`。这减少了等待，但单帧基线更容易受 mask 抖动影响，
+实机上应结合调试图像确认首帧确实框住目标。
+
+默认阈值：
+
+```yaml
+deformation_warning_ratio: 0.03
+deformation_stop_ratio: 0.06
+deformation_confirm_frames: 2
+deformation_minimum_confidence: 0.50
+deformation_max_area_ratio: 0.15
+```
+
+mask 中心必须位于抓取区，且 mask 面积比例不得超过 `0.15`；覆盖桌面/背景的
+异常大 mask 会标记为 `LOW_CONFIDENCE`，不会参与形变硬停机。
+
+控制逻辑：
+
+```text
+形变 >= 6% 连续 2 帧
+  -> 立即停止并保持当前位置
+形变 >= 3% 连续 2 帧
+  + 法向力在 0.8 s 窗口内跨度为 0 或很小
+  + 夹爪 command_position 仍在推进
+  -> 判定“力平台但形变继续”，停止并保持
+```
+
+法向力平台检测使用 `normal_force`，不使用切向力；默认要求至少 10 个样本、
+法向力跨度不超过 `0.20 N`、斜率不超过 `0.15 N/s`，且夹爪命令推进至少 2 count。
+该设计避免空载切向 0.1 N 残差造成误触发，也避免把正常稳定夹持直接判成异常。
+
+注意：3%/6% 只是初始值，必须按纸筒直径、壁厚、材料和相机视角做压溃标定。
+调参前可先看 `/pick_flow/object_detection` 里的 `shape` 和 `deformation` 字段。
 
 ## 3. 部署
 
@@ -172,29 +229,69 @@ ros2 launch dual_nero_pick_flow pick_flow.launch.py \
   side:=right dry_run:=false enable_motion:=true target_force_n:=4.0
 ```
 
-默认参数：
+默认使用远程 SAM2.1 tiny：
 
 ```text
-start_sam_service=true
-sam_python=/home/work/miniforge3/envs/lerobot/bin/python
-sam_model_id=facebook/sam-vit-base
+start_sam_service=false
+sam_endpoint=http://127.0.0.1:8765/segment
+sam_backend=auto
+sam_model_id=facebook/sam2.1-hiera-tiny
 ```
 
-首次启动时 Hugging Face 会下载 SAM 权重。之后使用本地缓存。
+远程 SAM 服务由 `deployment/scripts/remote_sam.sh` 启动。默认在
+`zhiyuan@10.10.10.45` 的 RTX 5060 上以 CUDA 运行 SAM2.1 tiny，并通过
+SSH 隧道把服务映射到本机 `127.0.0.1:8765`，不会直接开放远程推理端口。
+远端使用 `/home/zhiyuan/remote_sam/venv` 隔离环境，基础训练环境不被修改。
 
-SAM 服务健康检查：
+首次使用需保证控制机可免密 SSH 登录远端；当前控制机已配置公钥。
+模型缓存已同步到远端，并通过 `HF_HUB_OFFLINE=1` 避免无网络时卡在下载。
+
+启动远程 SAM：
 
 ```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/remote_sam.sh start
 curl -s http://127.0.0.1:8765/health
 ```
 
-如果 SAM 服务已经在外部启动：
+停止远程 SAM：
+
+```bash
+./deployment/scripts/remote_sam.sh stop
+```
+
+查看状态：
+
+```bash
+./deployment/scripts/remote_sam.sh status
+```
+
+当前默认直接使用 CUDA。RTX 5060 上实测 SAM2.1 tiny 热身后服务端推理中位数
+约 130 ms，端到端本机请求约 137 ms；因此检测配置提高到 5 Hz，并保留偶发
+慢帧的余量。SAM2 会返回多个候选 mask，服务默认选择最小的有效 mask，避免
+误选桌面或两侧夹爪整体。
+
+常用覆盖：
+
+```bash
+REMOTE_SAM_DEVICE=cuda ./deployment/scripts/remote_sam.sh restart
+REMOTE_SAM_HOST=zhiyuan@10.10.6.11 \
+  REMOTE_SAM_PYTHON=/home/zhiyuan/miniforge3/envs/lerobot/bin/python \
+  REMOTE_SAM_DEVICE=cpu ./deployment/scripts/remote_sam.sh start
+```
+
+如果需要在本地推理，停止远程隧道后显式启动本地 SAM：
 
 ```bash
 ros2 launch dual_nero_pick_flow pick_flow.launch.py \
   side:=right dry_run:=false enable_motion:=true target_force_n:=4.0 \
-  start_sam_service:=false
+  start_sam_service:=true
 ```
+
+本地推理同样默认使用 `facebook/sam2.1-hiera-tiny`，默认分配 8 个
+PyTorch 线程。本机 i5-14450HX 实测约 1.35 秒/帧；首次启动时 Hugging Face
+会下载权重，之后使用本地缓存。若本机以后有可用 GPU，可显式传入
+`sam_device:=cuda`，不要再依赖 launch 内部写死设备。
 
 ## 4. 运行指令
 
@@ -264,6 +361,14 @@ ros2 topic echo /right_adaptive_grasp/diagnostics
 
 ```bash
 ros2 topic echo /dual_nero_pick_flow/result
+```
+
+视觉形变状态：
+
+```bash
+ros2 topic echo /pick_flow/object_detection
+ros2 service call /sam_object_detector/reset_deformation_baseline \
+  std_srvs/srv/Trigger "{}"
 ```
 
 ## 6. 文件保存位置

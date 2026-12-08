@@ -35,7 +35,21 @@ an orchestration layer on top of `dual_nero_control` and
   "depth_valid": true,
   "depth_in_range": true,
   "depth_valid_ratio": 0.96,
-  "grasp_ready": true
+  "grasp_ready": true,
+  "shape": {
+    "short_side_px": 62.4,
+    "long_side_px": 108.1,
+    "aspect_ratio": 1.73,
+    "fill_ratio": 0.78
+  },
+  "deformation": {
+    "baseline_ready": true,
+    "deformation_ratio": 0.012,
+    "confidence": 0.94,
+    "warning": false,
+    "stop": false,
+    "state": "NORMAL"
+  }
 }
 ```
 
@@ -43,9 +57,18 @@ The flow only grasps when `grasp_ready=true`. This requires the object to be in 
 2D grasp zone and within `target_depth_m ± depth_tolerance_m` in the right-wrist
 camera optical frame.
 
-A standalone SAM HTTP service generates the mask from a depth-valid point inside
-the fixed grasp zone. The ROS node remains on system Python 3.10; SAM runs in the
-`lerobot` environment with torch/transformers.
+The detector also captures a no-load mask baseline and reports relative
+short-side/aspect-ratio deformation. The flow uses that signal as a safety
+supervisor: a hard deformation limit stops immediately, while a warning only
+triggers when the normal-force plateau and gripper closure indicate that the
+tube is still being compressed. Unloaded tangential sensor bias is handled by
+the adaptive grasp tare plus `tangent_noise_floor_n` and is not used here.
+
+A standalone SAM2.1 tiny HTTP service generates the mask from a depth-valid
+point inside the fixed grasp zone. The ROS node remains on system Python 3.10;
+SAM2 runs in a torch/transformers environment and is normally accessed through
+the SSH tunnel started by `deployment/scripts/remote_sam.sh`. The service also
+supports the original SAM image models through `--backend sam`.
 
 ## Build
 

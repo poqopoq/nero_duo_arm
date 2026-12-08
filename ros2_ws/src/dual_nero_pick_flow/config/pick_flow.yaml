@@ -18,13 +18,15 @@ dual_nero_pick_flow:
     # Initial values mirror the joint16 training home. Replace them with the
     # measured joint pose above the object after the cell layout is fixed.
     pre_grasp_joints:
-    - -0.098768182
-    - 0.092223198
-    - -0.002059489
-    - 2.122320370
-    - -0.054314646
-    - 0.072308991
-    - 0.251309959
+    - -0.059760
+    - 0.466788
+    - 0.091124
+    - 1.911205
+    - -0.059830
+    - 0.047421
+    - -0.798314
+
+
       # - -0.07127925
       # - -1.36069359
       # - 0.02806489
@@ -52,10 +54,30 @@ dual_nero_pick_flow:
     # SAM on CPU takes several seconds per frame.
     detection_timeout_sec: 60.0
     detection_stale_sec: 10.0
-    detection_confirm_frames: 2
+    # First valid detection latches the target and starts the grasp.
+    detection_confirm_frames: 1
 
-    # Long enough for the 10-second adaptive tare plus state settling.
-    adaptive_service_timeout_sec: 15.0
+    # Visual deformation supervisor.  The detector captures a no-load
+    # baseline from SAM masks, then compares subsequent tube geometry to it.
+    # The force-plateau gate asks for a stable normal force while the gripper
+    # command is still advancing.  Tangential force is deliberately excluded
+    # here because the unloaded OP3 tangential residual is about 0.1 N.
+    deformation_reset_service: /sam_object_detector/reset_deformation_baseline
+    visual_deformation_guard_enabled: true
+    require_visual_deformation_baseline: true
+    visual_deformation_stale_sec: 2.5
+    visual_baseline_max_age_sec: 120.0
+    visual_deformation_min_confidence: 0.50
+    force_quiet_window_sec: 0.80
+    force_quiet_min_samples: 10
+    force_quiet_normal_span_n: 0.20
+    force_quiet_slope_n_per_s: 0.15
+    force_quiet_min_normal_n: 0.30
+    force_quiet_min_closure_counts: 2.0
+
+    # The adaptive tare collects 1000 samples at 100 Hz (10 s minimum), but
+    # sensor startup and freshness gating can delay completion well beyond it.
+    adaptive_service_timeout_sec: 30.0
     open_position_tolerance: 12
     grasp_hold_timeout_sec: 45.0
     # Keep the grasp indefinitely until ~/release is called. Set this true
