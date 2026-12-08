@@ -751,3 +751,7 @@ ros2 topic echo --once /camera_left_wrist/color/camera_info
 - Web/MoveIt 全链路真机联锁验收。
 - 真实物理急停和完整硬件诊断面板。
 - 真实双臂 SmolVLA checkpoint 整链路验收。
+
+
+## 13. 纸筒任务
+- 
