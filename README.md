@@ -13,6 +13,8 @@ ros2_ws/src/
   dual_nero_moveit_config/     # dual-arm MoveIt configuration
   dual_nero_calibration/       # camera extrinsics + gripper TCP/opening calibration
   dual_nero_gripper_ft_sensor/ # fingertip force sensor drivers (CAN FD integration lives in dual_nero_control)
+  dual_nero_adaptive_grasp/    # two-finger force control and HOLD logic
+  dual_nero_pick_flow/         # pick state machine, SAM detection and task profiles
   dual_nero_webapp/            # browser joint and camera dashboard
 
 dependencies/pyAgxArm/         # official AgileX Python SDK submodule
@@ -73,13 +75,48 @@ deployment/docs/04_umi_lerobot.md
 deployment/docs/05_vla_pipeline.md
 deployment/docs/11_stage8_webapp.md
 deployment/docs/12_usage_and_commands.md
-deployment/docs/22_drag_teach_lerobot.md
-deployment/docs/23_execution_smoothing.md
-deployment/docs/24_webapp_inference_workflow.md
 deployment/docs/17_omnipicker3_canfd.md
 deployment/docs/17_gripper_can_diagnostics.md
 deployment/docs/18_gripper_ft_sensor.md
+deployment/docs/19_xense_bimanual_training.md
+deployment/docs/20_robotwin_joint16_real.md
+deployment/docs/21_remote_act_first_run.md
+deployment/docs/22_drag_teach_lerobot.md
+deployment/docs/23_execution_smoothing.md
+deployment/docs/24_webapp_inference_workflow.md
+deployment/docs/25_adaptive_grasp.md
+deployment/docs/26_pick_flow.md
 ```
+
+## Grasp tasks
+
+The pick flow has two task profiles. Both use the paper-tube pre-grasp pose,
+contact/HOLD gates, 5 Hz detector, 70 mm depth gate, and server-side SAM2.1
+tiny. The main difference is force policy: `current` uses a 4 N target with
+motion/slip force boost, while `paper_tube` uses a 0.20 N target and visual
+deformation supervision.
+
+Start the remote SAM service first:
+
+```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/remote_sam.sh start
+curl -s http://127.0.0.1:8765/health
+```
+
+Launch a task:
+
+```bash
+./deployment/scripts/task_switch.sh paper_tube \
+  side:=right dry_run:=true enable_motion:=false
+
+# Explicit target-force override
+./deployment/scripts/task_switch.sh paper_tube \
+  --target-force 0.25 side:=right dry_run:=true enable_motion:=false
+```
+
+Stop the current flow before switching profiles. See
+`deployment/docs/26_pick_flow.md` for the full workflow and safety rules.
 
 ## Web dashboard
 

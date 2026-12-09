@@ -4,14 +4,14 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 service_src="${repo_root}/ros2_ws/src/dual_nero_pick_flow/dual_nero_pick_flow/sam_service.py"
 
-remote_host="${REMOTE_SAM_HOST:-zhiyuan@10.10.10.45}"
+remote_host="${REMOTE_SAM_HOST:-zhiyuan@10.10.6.11}"
 remote_dir="${REMOTE_SAM_DIR:-/home/zhiyuan/remote_sam}"
-remote_python="${REMOTE_SAM_PYTHON:-/home/zhiyuan/remote_sam/venv/bin/python}"
+remote_python="${REMOTE_SAM_PYTHON:-/home/zhiyuan/miniforge3/envs/lerobot/bin/python}"
 remote_port="${REMOTE_SAM_PORT:-8765}"
 local_port="${REMOTE_SAM_LOCAL_PORT:-8765}"
 remote_threads="${REMOTE_SAM_THREADS:-8}"
 remote_device="${REMOTE_SAM_DEVICE:-cuda}"
-backend="${REMOTE_SAM_BACKEND:-auto}"
+backend="${REMOTE_SAM_BACKEND:-sam2}"
 mask_selection="${REMOTE_SAM_MASK_SELECTION:-auto}"
 model_id="${REMOTE_SAM_MODEL:-facebook/sam2.1-hiera-tiny}"
 

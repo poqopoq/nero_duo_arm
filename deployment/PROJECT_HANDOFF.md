@@ -62,6 +62,10 @@ TCP: tool0 沿工具轴 +0.245 m（68 mm 组合连接件 + 177 mm OP3 安装面�
 - 单臂/双臂 VLA bridge 的 dry-run、IK 干跑和假 action server 测试。
 - 相机外参求解的合成数据测试：固定相机与 eye-in-hand 均通过。
 - 夹爪实物 TCP 枢轴标定工具、开度拟合工具及其单元测试。
+- 自适应抓取与抓取流程已拆分为 `current`/`paper_tube` 两套参数档，共用预抓取位、
+  接触/HOLD 判定、5 Hz 检测、70 mm 深度门限和服务器 SAM2；目标力支持
+  `target_force_n`/`--target-force` 启动时显式覆盖。
+- 远程 SAM2.1 tiny 已在 `zhiyuan@10.10.6.11` 的 RTX 4090 CUDA 环境完成健康检查。
 
 仍未验收：
 
@@ -157,4 +161,13 @@ docs/11_stage8_webapp.md              Web 控制台
 docs/12_usage_and_commands.md         使用手册与命令速查
 docs/17_omnipicker3_canfd.md         OmniPicker 3 CAN FD、ROS 2 接口与验收
 docs/17_gripper_can_diagnostics.md   旧 CTAG 夹爪协议与验收
+docs/18_gripper_ft_sensor.md         指尖六轴力传感器
+docs/19_xense_bimanual_training.md   双臂数据训练
+docs/20_robotwin_joint16_real.md     RoboTwin joint16 真机部署
+docs/21_remote_act_first_run.md      远端 ACT 首次运行
+docs/22_drag_teach_lerobot.md        拖动示教与数据录制
+docs/23_execution_smoothing.md       执行平滑与安全限速
+docs/24_webapp_inference_workflow.md WebApp 推理标准流程
+docs/25_adaptive_grasp.md            自适应指尖力夹取
+docs/26_pick_flow.md                 抓取流程、任务切换与服务器 SAM2
 ```

@@ -753,5 +753,37 @@ ros2 topic echo --once /camera_left_wrist/color/camera_info
 - 真实双臂 SmolVLA checkpoint 整链路验收。
 
 
-## 13. 纸筒任务
-- 
+## 13. 抓取任务与切换
+
+纸筒任务和通用任务共用同一套抓取代码，通过独立参数档切换：
+
+```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/remote_sam.sh start
+curl -s http://127.0.0.1:8765/health
+```
+
+```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/task_switch.sh paper_tube \
+  side:=right dry_run:=true enable_motion:=false
+```
+
+切回通用任务：
+
+```bash
+cd /home/work/nero_duo_arm
+./deployment/scripts/task_switch.sh current \
+  side:=right dry_run:=true enable_motion:=false
+```
+
+目标力可在启动时显式覆盖：
+
+```bash
+./deployment/scripts/task_switch.sh paper_tube \
+  --target-force 0.25 \
+  side:=right dry_run:=true enable_motion:=false
+```
+
+切换前必须停止已有抓取流程并确认机械臂、夹爪静止。详细参数和安全说明见
+`deployment/docs/26_pick_flow.md`。

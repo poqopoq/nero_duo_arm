@@ -152,7 +152,8 @@ class PickFlowNode(Node):
             1.0 / self._control_rate, self._tick)
 
         self.get_logger().info(
-            f'pick flow ready: side={self._side}, dry_run={self._dry_run}, '
+            f'pick flow ready: task_profile={self._task_profile}, '
+            f'side={self._side}, dry_run={self._dry_run}, '
             f'enable_motion={self._enable_motion}, '
             f'move_to_pre_grasp={self._move_to_pre_grasp}, '
             f'pause_after_calibration={self._pause_after_calibration}, '
@@ -160,6 +161,7 @@ class PickFlowNode(Node):
 
     def _declare_parameters(self) -> None:
         for name, value in (
+            ('task_profile', 'paper_tube'),
             ('side', 'right'),
             ('dry_run', True),
             ('enable_motion', False),
@@ -216,6 +218,7 @@ class PickFlowNode(Node):
 
     def _read_parameters(self) -> None:
         gp = self.get_parameter
+        self._task_profile = str(gp('task_profile').value).strip()
         self._side = str(gp('side').value).strip().lower()
         self._dry_run = bool(gp('dry_run').value)
         self._enable_motion = bool(gp('enable_motion').value)
@@ -301,6 +304,9 @@ class PickFlowNode(Node):
         self._validate_parameters()
 
     def _validate_parameters(self) -> None:
+        if self._task_profile not in {'current', 'paper_tube'}:
+            raise ValueError(
+                "task_profile must be 'current' or 'paper_tube'")
         if self._side not in {'left', 'right'}:
             raise ValueError("side must be 'left' or 'right'")
         if self._control_rate <= 0.0:
@@ -982,6 +988,7 @@ class PickFlowNode(Node):
             summary['force_used_mean'] = None
             summary['force_used_min'] = None
             summary['force_used_max'] = None
+        summary['task_profile'] = self._task_profile
         summary['target_force'] = self._diagnostics.get('target_force')
         summary['visual_deformation'] = self._visual_deformation()
         summary['visual_guard'] = self._visual_guard_metrics
@@ -1012,6 +1019,7 @@ class PickFlowNode(Node):
             return
         self._last_status_time = now
         self._status_pub.publish(String(data=json.dumps({
+            'task_profile': self._task_profile,
             'state': self._flow_state,
             'fault_reason': self._fault_reason,
             'detection_frames': self._detection_frames,
